@@ -103,7 +103,7 @@ func TestHumanOutputWriterErrors(t *testing.T) {
 	var puts atomic.Int32
 	var paths []string
 	namedBridge(t, &puts, &paths)
-	for _, args := range [][]string{{"scenes", "list"}, {"lights", "get", "Entre skohylde"}, {"lights", "set", "Entre skohylde", "--on", "false"}} {
+	for _, args := range [][]string{{"scenes", "list"}, {"lights", "get", "Entre skohylde"}, {"lights", "set", "Entre skohylde", "--off"}} {
 		if err := Execute(context.Background(), args, failingWriter{}, io.Discard); err == nil {
 			t.Fatalf("ignored output error: %v", args)
 		}

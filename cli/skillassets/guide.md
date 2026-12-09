@@ -39,16 +39,16 @@ When more than one bridge is paired, pass `--bridge BRIDGE_ID` on every command.
 hue-cli agent bridges
 hue-cli agent lights list
 hue-cli agent lights get ID...
-hue-cli agent lights set ID... [--on true|false | --off] [--brightness 0..100]
+hue-cli agent lights set ID... [--on | --off] [--brightness 0..100]
 hue-cli agent rooms list
 hue-cli agent rooms get ID...
-hue-cli agent rooms set ID... [--on true|false | --off] [--brightness 0..100]
+hue-cli agent rooms set ID... [--on | --off] [--brightness 0..100]
 hue-cli agent zones list
 hue-cli agent zones get ID...
-hue-cli agent zones set ID... [--on true|false | --off] [--brightness 0..100]
+hue-cli agent zones set ID... [--on | --off] [--brightness 0..100]
 hue-cli agent groups list
 hue-cli agent groups get ID...
-hue-cli agent groups set ID... [--on true|false | --off] [--brightness 0..100]
+hue-cli agent groups set ID... [--on | --off] [--brightness 0..100]
 hue-cli agent scenes list
 hue-cli agent scenes get ID
 hue-cli agent scenes activate ID
@@ -59,10 +59,10 @@ hue-cli agent motion-zones disable ID
 hue-cli agent events
 ```
 
-`set` needs `--on` or `--off`, `--brightness`, or both. `--on` takes exactly
-`true` or `false`; `--off` takes no value and equals `--on false`. Never combine
-`--on` and `--off`. `--brightness` is a percentage from 0 to 100 and does not
-turn a light on; send `--on true` as well when the user wants it on.
+`set` needs `--on` or `--off`, `--brightness`, or both. `--on` and `--off` are
+switches that take no value; never write `--on true` or `--on false`, and never
+combine `--on` and `--off`. `--brightness` is a percentage from 0 to 100 and does
+not turn a light on; send `--on` as well when the user wants it on.
 
 `ID...` accepts one or more IDs of that resource type. Every ID must exist, and
 rooms and zones must have a light service, before anything is written; otherwise

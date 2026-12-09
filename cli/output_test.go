@@ -60,15 +60,15 @@ func TestHumanWriteConfirmations(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"lights", "set", testID, "--on", "false"}, "Accepted: Entre skohylde - off.\n"},
-		{[]string{"lights", "set", "Stue/Desk", "--on", "true", "--brightness", "42"}, "Accepted: Desk in Stue - on, brightness 42%.\n"},
+		{[]string{"lights", "set", testID, "--off"}, "Accepted: Entre skohylde - off.\n"},
+		{[]string{"lights", "set", "Stue/Desk", "--on", "--brightness", "42"}, "Accepted: Desk in Stue - on, brightness 42%.\n"},
 		{[]string{"lights", "set", "Entre skohylde", "--brightness", "0"}, "Accepted: Entre skohylde - brightness 0%.\n"},
-		{[]string{"rooms", "set", "Stue", "--on", "false"}, "Accepted: Stue - off.\n"},
+		{[]string{"rooms", "set", "Stue", "--off"}, "Accepted: Stue - off.\n"},
 		{[]string{"zones", "set", "Køkken", "--brightness", "100"}, "Accepted: Køkken - brightness 100%.\n"},
 		{[]string{"scenes", "activate", secondID}, "Accepted: Relax in Køkken - activate scene.\n"},
 		{[]string{"motion-zones", "enable", "Hallway"}, "Accepted: Hallway in Stue - enable.\n"},
 		{[]string{"motion-zones", "disable", "Hallway"}, "Accepted: Hallway in Stue - disable.\n"},
-		{[]string{"groups", "set", "Stue", "--on", "false"}, "Accepted: Stue (room) - off.\n"},
+		{[]string{"groups", "set", "Stue", "--off"}, "Accepted: Stue (room) - off.\n"},
 		{[]string{"groups", "set", thirdID, "--brightness", "20"}, "Accepted: Køkken (zone) - brightness 20%.\n"},
 	}
 	for _, tt := range tests {
@@ -151,7 +151,7 @@ func TestEmptyRoomsAndZonesAreReadableNotWritable(t *testing.T) {
 					} else if strings.Contains(out, `"grouped_light"`) {
 						t.Fatalf("invented state: %s", out)
 					}
-					out, _, err = call(t, append(prefix, kind+"s", "set", item.Text("id"), "--on", "true")...)
+					out, _, err = call(t, append(prefix, kind+"s", "set", item.Text("id"), "--on")...)
 					if err == nil || out != "" || puts.Load() != 0 {
 						t.Fatalf("empty container writable: %q, %v", out, err)
 					}

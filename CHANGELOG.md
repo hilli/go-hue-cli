@@ -8,7 +8,7 @@
 - Named light, room, zone, group, scene and motion-aware-zone controls; groups
   are named after their room, zone or Home.
 - Several lights, rooms, zones or groups per `get` or `set`, all resolved before
-  anything is written, and `--off` as a readable `--on false`.
+  anything is written, switched with valueless `--on` and `--off` flags.
 - Human-readable state and scene locations, with a stable-ID JSON agent interface.
 - Shell completion and safe agent skill installation, updates and removal.
 - Multi-platform release archives, Homebrew and Scoop distribution, and Linux packages.
