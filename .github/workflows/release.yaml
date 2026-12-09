@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require a version tag
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != v* ]]; then
+            echo "::error::Run this workflow on a v-prefixed version tag, not a branch."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Verify code
+        run: make lint build test
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          bash .github/scripts/release-notes.sh CHANGELOG.md "${GITHUB_REF_NAME#v}" \
+            > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Check publishing credentials
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+          MASTODON_CLIENT_ID: ${{ secrets.MASTODON_CLIENT_ID }}
+          MASTODON_CLIENT_SECRET: ${{ secrets.MASTODON_CLIENT_SECRET }}
+          MASTODON_ACCESS_TOKEN: ${{ secrets.MASTODON_ACCESS_TOKEN }}
+        run: |
+          if [[ -z "$PACKAGES_TOKEN" ]]; then
+            echo "::error::PACKAGES_TOKEN is required to update homebrew-tap and scoop-bucket."
+            exit 1
+          fi
+          if [[ -n "$MASTODON_CLIENT_ID$MASTODON_CLIENT_SECRET$MASTODON_ACCESS_TOKEN" ]] &&
+             [[ -z "$MASTODON_CLIENT_ID" || -z "$MASTODON_CLIENT_SECRET" || -z "$MASTODON_ACCESS_TOKEN" ]]; then
+            echo "::error::Configure all three MASTODON_* secrets, or none to disable announcements."
+            exit 1
+          fi
+
+      - name: Release
+        uses: goreleaser/goreleaser-action@v7.3.0
+        with:
+          version: latest
+          args: release --clean --release-notes=${{ runner.temp }}/release-notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+          MASTODON_CLIENT_ID: ${{ secrets.MASTODON_CLIENT_ID }}
+          MASTODON_CLIENT_SECRET: ${{ secrets.MASTODON_CLIENT_SECRET }}
+          MASTODON_ACCESS_TOKEN: ${{ secrets.MASTODON_ACCESS_TOKEN }}
+
+      - name: Verify published release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json body --jq '.body' > "$RUNNER_TEMP/published-release-notes.md"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          expected = (root / "release-notes.md").read_text().strip()
+          published = (root / "published-release-notes.md").read_text().strip()
+          if not expected or expected not in published:
+              raise SystemExit("::error::Published notes do not contain the expected changelog entry")
+          PY

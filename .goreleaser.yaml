@@ -1,0 +1,137 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: hue-cli
+
+before:
+  hooks:
+    - make completions
+
+builds:
+  - id: hue-cli
+    main: ./cmd/hue-cli
+    binary: hue-cli
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/hilli/go-hue-cli/cli.Version={{ .Version }}
+      - -X github.com/hilli/go-hue-cli/cli.Commit={{ .Commit }}
+      - -X github.com/hilli/go-hue-cli/cli.BuildDate={{ .Date }}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+      - completions/*
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  github:
+    owner: hilli
+    name: go-hue-cli
+
+homebrew_casks:
+  - name: hue-cli
+    homepage: https://github.com/hilli/go-hue-cli
+    description: Control Philips Hue lights, rooms, scenes and motion-aware zones
+    commit_author:
+      name: Jens Hilligsøe
+      email: github@hilli.dk
+    commit_msg_template: "Update hue-cli to {{ .Tag }}"
+    completions:
+      bash: completions/hue-cli.bash
+      zsh: completions/hue-cli.zsh
+      fish: completions/hue-cli.fish
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/hue-cli"]
+          end
+    repository:
+      owner: hilli
+      name: homebrew-tap
+      branch: release-hue-cli-{{ .Tag }}
+      token: "{{ .Env.PACKAGES_TOKEN }}"
+      pull_request:
+        enabled: true
+        draft: false
+        token: "{{ .Env.PACKAGES_TOKEN }}"
+
+scoops:
+  - name: hue-cli
+    homepage: https://github.com/hilli/go-hue-cli
+    description: Control Philips Hue lights, rooms, scenes and motion-aware zones
+    license: MIT
+    directory: bucket
+    repository:
+      owner: hilli
+      name: scoop-bucket
+      token: "{{ .Env.PACKAGES_TOKEN }}"
+
+nfpms:
+  - id: packages
+    package_name: hue-cli
+    file_name_template: "{{ .ConventionalFileName }}"
+    homepage: https://github.com/hilli/go-hue-cli
+    description: Control Philips Hue lights, rooms, scenes and motion-aware zones
+    maintainer: Jens Hilligsøe <github@hilli.dk>
+    vendor: Jens Hilligsøe
+    license: MIT
+    bindir: /usr/bin
+    section: utils
+    formats:
+      - apk
+      - deb
+      - rpm
+      - archlinux
+    contents:
+      - src: completions/hue-cli.bash
+        dst: /usr/share/bash-completion/completions/hue-cli
+        file_info:
+          mode: 0644
+      - src: completions/hue-cli.zsh
+        dst: /usr/share/zsh/site-functions/_hue-cli
+        file_info:
+          mode: 0644
+      - src: completions/hue-cli.fish
+        dst: /usr/share/fish/vendor_completions.d/hue-cli.fish
+        file_info:
+          mode: 0644
+      - src: LICENSE
+        dst: /usr/share/doc/hue-cli/copyright
+        file_info:
+          mode: 0644
+      - src: README.md
+        dst: /usr/share/doc/hue-cli/README.md
+        file_info:
+          mode: 0644
+    deb:
+      lintian_overrides:
+        - statically-linked-binary
+        - changelog-file-missing-in-native-package
+
+announce:
+  mastodon:
+    enabled: '{{ if index .Env "MASTODON_ACCESS_TOKEN" }}true{{ else }}false{{ end }}'
+    server: https://mastodon.social
+
+changelog:
+  disable: false

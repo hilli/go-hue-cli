@@ -1,0 +1,17 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Local Hue bridge discovery and private pairing.
+- Named light, room, zone, group, scene and motion-aware-zone controls; groups
+  are named after their room, zone or Home.
+- Several lights, rooms, zones or groups per `get` or `set`, all resolved before
+  anything is written, and `--off` as a readable `--on false`.
+- Human-readable state and scene locations, with a stable-ID JSON agent interface.
+- Shell completion and safe agent skill installation, updates and removal.
+- Multi-platform release archives, Homebrew and Scoop distribution, and Linux packages.
+- Release version, commit and build date through `hue-cli --version`.
+- Passive Hue SSE event listening with named human output and lossless JSONL
+  records through `hue-cli events` and `hue-cli agent events`.
