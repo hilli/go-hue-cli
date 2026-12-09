@@ -31,13 +31,29 @@ rc = os.path.join(directory, ".zshrc" if shell == "zsh" else "bashrc")
 with open(rc, "w") as file:
     file.write(initialization)
 
+# bash-completion 2.12+ moved _get_comp_words_by_ref, which Cobra uses, into a
+# compat file loaded from bash_completion.d. Load only that file, not other
+# installed completions.
+compat_dir = os.path.join(directory, "compat")
+os.mkdir(compat_dir)
+helper_dir = os.path.dirname(os.path.abspath(helper))
+for candidate in (
+    "/etc/bash_completion.d",
+    helper_dir.removesuffix("/share/bash-completion") + "/etc/bash_completion.d",
+    os.path.join(helper_dir, "bash_completion.d"),
+):
+    compat = os.path.join(candidate, "000_bash_completion_compat.bash")
+    if os.path.isfile(compat):
+        os.symlink(compat, os.path.join(compat_dir, os.path.basename(compat)))
+        break
+
 pid, terminal = pty.fork()
 if pid == 0:
     os.environ["TERM"] = "xterm-256color"
     os.environ["ZDOTDIR"] = directory
     os.environ["BASH_COMPLETION_USER_FILE"] = "/dev/null"
     os.environ["BASH_COMPLETION_USER_DIR"] = os.path.join(directory, "no-user-data")
-    os.environ["BASH_COMPLETION_COMPAT_DIR"] = os.path.join(directory, "no-compat")
+    os.environ["BASH_COMPLETION_COMPAT_DIR"] = compat_dir
     os.environ["XDG_DATA_DIRS"] = os.path.join(directory, "no-data")
     args = ["-d", "-i"] if shell == "zsh" else ["--noprofile", "--rcfile", rc, "-i"]
     os.execv(executable, [executable] + args)
