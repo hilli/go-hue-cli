@@ -111,7 +111,7 @@ func (c *Client) eventConnection(ctx context.Context, lastID *string, handle fun
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return false, errors.New("bridge authorization failed; press the link button and pair again")
 	case resp.StatusCode == http.StatusNotFound:
-		return false, errors.New("Hue event streaming is unsupported by this bridge/firmware")
+		return false, errors.New("event streaming is unsupported by this Hue bridge/firmware")
 	case resp.StatusCode != http.StatusOK:
 		return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 && resp.StatusCode < 600,
 			fmt.Errorf("bridge event stream returned HTTP %d", resp.StatusCode)
@@ -163,7 +163,7 @@ func readEvents(r io.Reader, lastID *string, handle func(Event) error) (bool, er
 		}
 		size += len(line) + 1
 		if size > maxEventBytes {
-			return false, errors.New("Hue event frame exceeds 1 MiB")
+			return false, errors.New("event frame from the Hue bridge exceeds 1 MiB")
 		}
 		name, value, _ := strings.Cut(line, ":")
 		value = strings.TrimPrefix(value, " ")
@@ -192,7 +192,7 @@ func readEvents(r io.Reader, lastID *string, handle func(Event) error) (bool, er
 		}
 	}
 	if errors.Is(scanner.Err(), bufio.ErrTooLong) {
-		return false, errors.New("Hue event frame exceeds 1 MiB")
+		return false, errors.New("event frame from the Hue bridge exceeds 1 MiB")
 	}
 	if scanner.Err() != nil {
 		return true, errors.New("bridge event stream read failed")

@@ -125,7 +125,7 @@ func (c *Client) request(ctx context.Context, method, path string, body any, dst
 		case 401, 403:
 			return errors.New("bridge authorization failed; press the link button and pair again")
 		case 404:
-			return errors.New("Hue resource not found or unsupported by this bridge/firmware")
+			return errors.New("resource not found or unsupported by this Hue bridge/firmware")
 		case 429:
 			return errors.New("bridge rate limit reached; wait before retrying")
 		default:
@@ -199,7 +199,7 @@ func (c *Client) resources(ctx context.Context, method, kind, id string, body an
 	}
 	if len(response.Errors) != 0 {
 		// Never echo bridge-supplied descriptions: they can contain credentials.
-		return nil, fmt.Errorf("Hue rejected the request (%d API errors); check resource capabilities and input; read state before retrying", len(response.Errors))
+		return nil, fmt.Errorf("the Hue bridge rejected the request (%d API errors); check resource capabilities and input; read state before retrying", len(response.Errors))
 	}
 	if response.Data == nil || response.Errors == nil {
 		return nil, errors.New("bridge response is missing its data or errors array")
