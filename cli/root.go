@@ -38,7 +38,12 @@ func NewRootCommand(out, errOut io.Writer) *cobra.Command {
 		SilenceErrors: true, SilenceUsage: true,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
-		PersistentPreRunE: func(*cobra.Command, []string) error {
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			for parent := cmd; parent != nil; parent = parent.Parent() {
+				if parent.Name() == "skill" && cmd.Flags().Changed("bridge") {
+					return errors.New("--bridge is not valid with skill commands")
+				}
+			}
 			if a.bridge != "" && !hue.ValidBridgeID(a.bridge) {
 				return errors.New("--bridge must be a lowercase 16-character Hue bridge ID")
 			}
@@ -89,6 +94,9 @@ func (a *app) discoverCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !a.json {
+				return humanBridges(a.out, result)
+			}
 			return a.emit(result, false)
 		},
 	}
@@ -128,6 +136,10 @@ func (a *app) pairCommand() *cobra.Command {
 			if err := hue.SaveSettings(path, cfg); err != nil {
 				return fmt.Errorf("paired but could not persist credentials: %w; pair again after fixing storage", err)
 			}
+			if !a.json {
+				_, err := fmt.Fprintf(a.out, "Paired with Hue Bridge at %s.\n", b.Address)
+				return err
+			}
 			return a.emit(map[string]any{"id": b.ID, "address": b.Address, "paired": true}, false)
 		},
 	}
@@ -155,6 +167,9 @@ func (a *app) bridgesCommand(agent bool) *cobra.Command {
 				result = append(result, hue.DiscoveredBridge{ID: b.ID, Address: b.Address})
 			}
 			sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+			if !agent && !a.json {
+				return humanBridges(a.out, result)
+			}
 			return a.emit(result, agent)
 		},
 	}

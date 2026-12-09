@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/hilli/go-hue-cli/hue"
 )
 
-// emit writes JSON for agent commands and --json, otherwise a human table.
 func (a *app) emit(value any, agent bool) error {
 	if agent || a.json {
 		if err := json.NewEncoder(a.out).Encode(value); err != nil {
@@ -20,103 +21,245 @@ func (a *app) emit(value any, agent bool) error {
 		}
 		return nil
 	}
-	return humanOutput(a.out, value)
+	return errors.New("human output requires a resource-specific formatter")
 }
 
-func humanOutput(out io.Writer, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return errors.New("cannot render result")
-	}
+func writeTable(out io.Writer, rows [][]string) error {
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if len(data) > 0 && data[0] == '[' {
-		var items []hue.Resource
-		if json.Unmarshal(data, &items) != nil {
-			return errors.New("cannot render resource list")
+	for _, row := range rows {
+		for i := range row {
+			row[i] = hue.Printable(row[i])
 		}
-		if len(items) == 0 {
-			_, err = fmt.Fprintln(w, "No resources found.")
-		} else {
-			_, err = io.WriteString(w, listTable(items))
+		if _, err := fmt.Fprintln(w, strings.Join(row, "\t")); err != nil {
+			return fmt.Errorf("write human output: %w", err)
 		}
-	} else {
-		var item hue.Resource
-		if json.Unmarshal(data, &item) != nil {
-			return errors.New("cannot render resource")
-		}
-		keys := make([]string, 0, len(item))
-		for key := range item {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if _, err = fmt.Fprintf(w, "%s\t%s\n", hue.Printable(key), scalarValue(item[key])); err != nil {
-				break
-			}
-		}
-	}
-	if err != nil {
-		return errors.New("cannot write human-readable output")
 	}
 	if err := w.Flush(); err != nil {
-		return errors.New("cannot write human-readable output")
+		return fmt.Errorf("write human output: %w", err)
 	}
 	return nil
 }
 
-// listTable renders ID, NAME and TYPE plus each optional column that has a
-// value in at least one row.
-func listTable(items []hue.Resource) string {
-	columns := []struct {
-		header   string
-		value    func(hue.Resource) string
-		optional bool
-	}{
-		{"ID", func(r hue.Resource) string { return hue.Printable(r.Text("id")) }, false},
-		{"NAME", func(r hue.Resource) string { return hue.Printable(r.Name()) }, false},
-		{"TYPE", func(r hue.Resource) string { return hue.Printable(r.Text("type")) }, false},
-		{"ON", func(r hue.Resource) string { return nestedValue(r["on"], "on") }, true},
-		{"BRIGHTNESS", func(r hue.Resource) string { return nestedValue(r["dimming"], "brightness") }, true},
-		{"ENABLED", func(r hue.Resource) string { return scalarValue(r["enabled"]) }, true},
-		{"OWNER", func(r hue.Resource) string { return nestedValue(r["owner"], "rid") }, true},
-		{"ADDRESS", func(r hue.Resource) string { return hue.Printable(r.Text("address")) }, true},
+func displayName(n hue.Named) string {
+	if n.Name == "" {
+		return n.ID // grouped_light and genuinely unnamed resources need an ID.
 	}
-	rows := make([][]string, len(items)+1)
-	for _, column := range columns {
-		values := make([]string, len(items))
-		used := !column.optional
-		for i, item := range items {
-			values[i] = column.value(item)
-			used = used || (values[i] != "" && values[i] != "-")
-		}
-		if !used {
-			continue
-		}
-		rows[0] = append(rows[0], column.header)
-		for i, v := range values {
-			rows[i+1] = append(rows[i+1], v)
-		}
+	if len(n.Aliases) == 0 {
+		return n.Name + " (" + n.ID + ")"
 	}
-	var b strings.Builder
-	for _, row := range rows {
-		b.WriteString(strings.Join(row, "\t") + "\n")
-	}
-	return b.String()
+	return n.Name
 }
 
-func nestedValue(raw json.RawMessage, key string) string {
-	var obj hue.Resource
-	_ = json.Unmarshal(raw, &obj)
-	return scalarValue(obj[key])
-}
-
-func scalarValue(raw json.RawMessage) string {
-	if len(raw) == 0 {
+func place(n hue.Named) string {
+	if n.Location == "" {
 		return "-"
 	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return hue.Printable(s)
+	return n.Location + " (" + n.PlaceType + ")"
+}
+
+func withGroupState(item, state hue.Resource) (hue.Resource, error) {
+	item = maps.Clone(item)
+	data, err := json.Marshal(state)
+	if err != nil {
+		return nil, fmt.Errorf("render group state: %w", err)
 	}
-	return hue.Printable(string(raw))
+	item[hue.KindGroupedLight] = data
+	return item, nil
+}
+
+func stateResource(r hue.Resource) hue.Resource {
+	if r.Text("type") == hue.KindRoom || r.Text("type") == hue.KindZone {
+		var state hue.Resource
+		_ = json.Unmarshal(r[hue.KindGroupedLight], &state)
+		return state
+	}
+	return r
+}
+
+func field(r hue.Resource, keys ...string) string {
+	for _, key := range keys[:len(keys)-1] {
+		var nested hue.Resource
+		_ = json.Unmarshal(r[key], &nested)
+		r = nested
+	}
+	raw := r[keys[len(keys)-1]]
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil && string(number) != "" {
+		return string(number)
+	}
+	return "-"
+}
+
+func switchState(raw json.RawMessage, on, off string) string {
+	var value *bool
+	if json.Unmarshal(raw, &value) != nil || value == nil {
+		return "unknown"
+	}
+	if *value {
+		return on
+	}
+	return off
+}
+
+func lightState(r hue.Resource) string {
+	state := stateResource(r)
+	if state == nil {
+		for _, service := range r.References("services") {
+			if service.Type == hue.KindGroupedLight {
+				return "unknown"
+			}
+		}
+		return "no light service"
+	}
+	var on hue.Resource
+	_ = json.Unmarshal(state["on"], &on)
+	return switchState(on["on"], "on", "off")
+}
+
+func brightness(r hue.Resource) string {
+	value := field(stateResource(r), "dimming", "brightness")
+	if value == "-" {
+		return value
+	}
+	number, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return "-"
+	}
+	return strconv.FormatFloat(number, 'f', -1, 64) + "%"
+}
+
+func arrayCount(raw json.RawMessage) string {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return "-"
+	}
+	return strconv.Itoa(len(items))
+}
+
+func sceneStatus(r hue.Resource) string {
+	switch value := field(r, "status", "active"); value {
+	case "static":
+		return "active"
+	case "dynamic_palette":
+		return "dynamic"
+	default:
+		return strings.ReplaceAll(value, "_", " ")
+	}
+}
+
+func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) error {
+	if len(items) == 0 {
+		_, err := fmt.Fprintln(out, "No resources found.")
+		return err
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if strings.ToLower(a.Name) != strings.ToLower(b.Name) {
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		}
+		return strings.ToLower(a.Location) < strings.ToLower(b.Location)
+	})
+	var headers []string
+	switch kind {
+	case hue.KindScene:
+		headers = []string{"SCENE", "ROOM / ZONE", "STATUS"}
+	case hue.KindMotionArea:
+		headers = []string{"MOTION ZONE", "ROOM / ZONE", "STATE", "HEALTH"}
+	case hue.KindLight:
+		headers = []string{"LIGHT", "ROOM", "STATE", "BRIGHTNESS"}
+	case hue.KindRoom, hue.KindZone:
+		headers = []string{strings.ToUpper(kind), "STATE", "BRIGHTNESS"}
+	case hue.KindGroupedLight:
+		headers = []string{"GROUP ID", "STATE", "BRIGHTNESS"}
+	default:
+		return fmt.Errorf("unsupported human resource type %q", kind)
+	}
+	rows := [][]string{headers}
+	for _, n := range items {
+		r := n.Resource
+		row := []string{displayName(n)}
+		switch kind {
+		case hue.KindScene:
+			row = append(row, place(n), sceneStatus(r))
+		case hue.KindMotionArea:
+			row = append(row, place(n), switchState(r["enabled"], "enabled", "disabled"), strings.ReplaceAll(field(r, "health"), "_", " "))
+		case hue.KindLight:
+			row = append(row, place(n), lightState(r), brightness(r))
+		default:
+			row = append(row, lightState(r), brightness(r))
+		}
+		if !detail {
+			rows = append(rows, row)
+			continue
+		}
+		rows = nil
+		for i, header := range headers {
+			rows = append(rows, []string{header, row[i]})
+		}
+		switch kind {
+		case hue.KindScene:
+			rows = append(rows, []string{"LIGHTS", arrayCount(r["actions"])},
+				[]string{"LAST RECALLED", field(r, "status", "last_recall")})
+		case hue.KindMotionArea:
+			rows = append(rows, []string{"PARTICIPANTS", arrayCount(r["participants"])})
+		case hue.KindRoom, hue.KindZone:
+			rows = append(rows, []string{"MEMBERS", arrayCount(r["children"])})
+		}
+	}
+	return writeTable(out, rows)
+}
+
+func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.State) error {
+	name := displayName(n)
+	if n.Location != "" {
+		name += " in " + n.Location
+	}
+	var changes []string
+	switch action {
+	case "activate":
+		changes = append(changes, "activate scene")
+	case "enable", "disable":
+		changes = append(changes, action)
+	default:
+		if state.On != nil {
+			value := "off"
+			if *state.On {
+				value = "on"
+			}
+			changes = append(changes, value)
+		}
+		if state.Brightness != nil {
+			changes = append(changes, fmt.Sprintf("brightness %g%%", *state.Brightness))
+		}
+	}
+	_, err := fmt.Fprintf(out, "Accepted: %s - %s.\n", hue.Printable(name), strings.Join(changes, ", "))
+	return err
+}
+
+func humanBridges(out io.Writer, bridges []hue.DiscoveredBridge) error {
+	if len(bridges) == 0 {
+		_, err := fmt.Fprintln(out, "No bridges found.")
+		return err
+	}
+	rows := [][]string{{"BRIDGE", "ADDRESS"}}
+	multiple := len(bridges) > 1
+	if multiple {
+		rows[0] = append(rows[0], "BRIDGE ID")
+	}
+	for _, b := range bridges {
+		name := b.Name
+		if name == "" {
+			name = "Hue Bridge"
+		}
+		row := []string{name, b.Address}
+		if multiple {
+			row = append(row, b.ID)
+		}
+		rows = append(rows, row)
+	}
+	return writeTable(out, rows)
 }

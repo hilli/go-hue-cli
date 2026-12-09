@@ -137,6 +137,24 @@ func (c *Client) request(ctx context.Context, method, path string, body any, dst
 // Resource is a Hue API v2 resource with its fields preserved as returned.
 type Resource map[string]json.RawMessage
 
+// Reference identifies a related Hue resource.
+type Reference struct {
+	ID   string `json:"rid"`
+	Type string `json:"rtype"`
+}
+
+func (r Resource) Reference(key string) Reference {
+	var ref Reference
+	_ = json.Unmarshal(r[key], &ref)
+	return ref
+}
+
+func (r Resource) References(key string) []Reference {
+	var refs []Reference
+	_ = json.Unmarshal(r[key], &refs)
+	return refs
+}
+
 // Text returns a top-level string field, or "".
 func (r Resource) Text(key string) string {
 	var value string

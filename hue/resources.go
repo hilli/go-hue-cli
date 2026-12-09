@@ -23,6 +23,8 @@ const (
 
 var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+var errNoGroupedLight = errors.New("group has no grouped_light service")
+
 // ValidID reports whether id is a Hue API v2 resource UUID.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
@@ -43,6 +45,9 @@ func (c *Client) Get(ctx context.Context, kind, id string) (Resource, error) {
 		return result, err
 	}
 	serviceID, err := groupedLightID(result)
+	if errors.Is(err, errNoGroupedLight) {
+		return result, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -151,12 +156,15 @@ func groupedLightID(group Resource) (string, error) {
 		ID   string `json:"rid"`
 		Type string `json:"rtype"`
 	}
-	if json.Unmarshal(group["services"], &services) != nil {
+	if len(group["services"]) != 0 && json.Unmarshal(group["services"], &services) != nil {
 		return "", errors.New("group has no valid services")
 	}
 	id := ""
 	for _, service := range services {
-		if service.Type == KindGroupedLight && ValidID(service.ID) {
+		if service.Type == KindGroupedLight {
+			if !ValidID(service.ID) {
+				return "", errors.New("group has an invalid grouped_light service")
+			}
 			if id != "" {
 				return "", errors.New("group has multiple grouped_light services; select a groups ID explicitly")
 			}
@@ -164,7 +172,7 @@ func groupedLightID(group Resource) (string, error) {
 		}
 	}
 	if id == "" {
-		return "", errors.New("group has no grouped_light service")
+		return "", errNoGroupedLight
 	}
 	return id, nil
 }

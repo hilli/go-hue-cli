@@ -2,7 +2,6 @@ package hue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -14,11 +13,13 @@ import (
 type Named struct {
 	ID   string
 	Name string
-	// Qualified is "ROOM/SCENE" for scenes whose room or zone is known.
+	// Qualified includes the containing room or zone, when known.
 	Qualified string
-	// Label is the first of Name and Qualified that is unique
-	// (case-insensitively) among resources of the same kind, or "".
-	Label string
+	Location  string
+	PlaceType string
+	// Aliases contains only unambiguous, terminal-safe names.
+	Aliases  []string
+	Resource Resource
 }
 
 func (n Named) names() []string {
@@ -43,40 +44,69 @@ func (c *Client) Named(ctx context.Context, kind string) ([]Named, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups := map[string]string{}
-	if kind == KindScene {
-		for _, groupKind := range []string{KindRoom, KindZone} {
+	return c.Describe(ctx, kind, items)
+}
+
+// Describe resolves human context without adding fields to the raw resources.
+func (c *Client) Describe(ctx context.Context, kind string, items []Resource) ([]Named, error) {
+	var groups []Resource
+	needsPlaces := false
+	for _, item := range items {
+		needsPlaces = needsPlaces || item.Reference("group").ID != "" ||
+			(kind == KindLight && item.Reference("owner").ID != "")
+	}
+	if needsPlaces && (kind == KindScene || kind == KindMotionArea || kind == KindLight) {
+		kinds := []string{KindRoom}
+		if kind != KindLight {
+			kinds = append(kinds, KindZone)
+		}
+		for _, groupKind := range kinds {
 			list, err := c.List(ctx, groupKind)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("resolve %s names: %w", groupKind, err)
 			}
-			for _, group := range list {
-				groups[group.Text("id")] = group.Name()
-			}
+			groups = append(groups, list...)
 		}
 	}
 	result := make([]Named, 0, len(items))
-	counts := map[string]int{}
 	for _, item := range items {
-		n := Named{ID: item.Text("id"), Name: item.Name()}
-		var group struct {
-			ID string `json:"rid"`
+		n := Named{ID: item.Text("id"), Name: item.Name(), Resource: item}
+		var places []string
+		for _, group := range groups {
+			ref := item.Reference("group")
+			member := ref.ID == group.Text("id") && ref.Type == group.Text("type")
+			if kind == KindLight {
+				for _, child := range group.References("children") {
+					member = member || child == item.Reference("owner") ||
+						(child.ID == n.ID && child.Type == KindLight)
+				}
+			}
+			if member && group.Name() != "" {
+				places = append(places, group.Name())
+				n.PlaceType = group.Text("type")
+			}
 		}
-		_ = json.Unmarshal(item["group"], &group)
-		if name := groups[strings.ToLower(group.ID)]; kind == KindScene && name != "" && n.Name != "" {
-			n.Qualified = name + "/" + n.Name
-		}
-		for _, name := range n.names() {
-			counts[strings.ToLower(name)]++
+		sort.Strings(places)
+		n.Location = strings.Join(places, ", ")
+		if n.Location != "" && n.Name != "" {
+			n.Qualified = n.Location + "/" + n.Name
 		}
 		result = append(result, n)
 	}
 	for i := range result {
 		for _, name := range result[i].names() {
-			// A label must resolve back to this resource exactly as inserted.
-			if counts[strings.ToLower(name)] == 1 && !ValidID(name) && Printable(name) == name {
-				result[i].Label = name
-				break
+			// Check case-folded uniqueness, including collisions with qualified names.
+			matches := 0
+			for _, other := range result {
+				for _, alias := range other.names() {
+					if strings.EqualFold(name, alias) {
+						matches++
+						break
+					}
+				}
+			}
+			if matches == 1 && !ValidID(name) && Printable(name) == name {
+				result[i].Aliases = append(result[i].Aliases, name)
 			}
 		}
 	}
@@ -109,22 +139,36 @@ func (c *Client) Resolve(ctx context.Context, kind, ref string) (string, error) 
 	if ValidID(ref) {
 		return strings.ToLower(ref), nil
 	}
+	named, err := c.ResolveNamed(ctx, kind, ref)
+	return named.ID, err
+}
+
+// ResolveNamed also resolves IDs to names for human confirmations before writing.
+func (c *Client) ResolveNamed(ctx context.Context, kind, ref string) (Named, error) {
 	if strings.TrimSpace(ref) == "" {
-		return "", fmt.Errorf("%s name must not be empty", nouns[kind])
+		return Named{}, fmt.Errorf("%s name must not be empty", nouns[kind])
 	}
-	if kind == KindGroupedLight {
-		return "", errors.New("grouped_light services have no names; use a groups ID, or a rooms or zones name")
+	if kind == KindGroupedLight && !ValidID(ref) {
+		return Named{}, errors.New("grouped_light services have no names; use a groups ID, or a rooms or zones name")
 	}
 	items, err := c.Named(ctx, kind)
 	if err != nil {
-		return "", err
+		return Named{}, err
+	}
+	if ValidID(ref) {
+		for _, item := range items {
+			if strings.EqualFold(item.ID, ref) {
+				return item, nil
+			}
+		}
+		return Named{}, fmt.Errorf("%s ID not found; list resources to find current IDs", nouns[kind])
 	}
 	matches := Match(items, ref)
 	switch len(matches) {
 	case 1:
-		return matches[0].ID, nil
+		return matches[0], nil
 	case 0:
-		return "", fmt.Errorf("no %s named %q (names match exactly, then case-insensitively)", nouns[kind], ref)
+		return Named{}, fmt.Errorf("no %s named %q (names match exactly, then case-insensitively)", nouns[kind], ref)
 	}
 	label := func(n Named) string {
 		if n.Qualified != "" {
@@ -139,15 +183,15 @@ func (c *Client) Resolve(ctx context.Context, kind, ref string) (string, error) 
 		return matches[i].ID < matches[j].ID
 	})
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s name %q is ambiguous (%d matches); nothing was changed. Use an ID", nouns[kind], ref, len(matches))
-	if kind == KindScene {
-		b.WriteString(" or a unique ROOM/SCENE name")
-	}
-	b.WriteString(":")
+	fmt.Fprintf(&b, "%s name %q is ambiguous (%d matches); nothing was changed. Use a qualified name (ROOM/NAME) or an ID:", nouns[kind], ref, len(matches))
 	for _, m := range matches {
-		fmt.Fprintf(&b, "\n  %s  %s", m.ID, Printable(label(m)))
+		if len(m.Aliases) != 0 {
+			fmt.Fprintf(&b, "\n  %q", m.Aliases[len(m.Aliases)-1])
+		} else {
+			fmt.Fprintf(&b, "\n  %s  %s", m.ID, Printable(label(m)))
+		}
 	}
-	return "", errors.New(b.String())
+	return Named{}, errors.New(b.String())
 }
 
 // Printable replaces control characters, so bridge-supplied names cannot

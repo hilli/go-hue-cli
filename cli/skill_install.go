@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 const (
@@ -44,7 +43,7 @@ func detectSkillDirectories(home string) ([]string, error) {
 		if !exists {
 			continue
 		}
-		root, err := openSkillPath(directory, false)
+		root, err := openSkillBase(directory, false)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("detect agent directory %s: %w", directory, err))
 			continue
@@ -74,7 +73,7 @@ func skillDirectoryExists(directory string) (bool, error) {
 }
 
 func installSkill(directory string) (string, error) {
-	root, err := openSkillPath(filepath.Join(directory, skillName), true)
+	root, err := openManagedSkill(directory, true)
 	if err != nil {
 		return "", err
 	}
@@ -93,7 +92,7 @@ func installSkill(directory string) (string, error) {
 
 // updateSkill upgrades an existing managed install and never creates one.
 func updateSkill(directory string) (string, error) {
-	root, err := openSkillPath(filepath.Join(directory, skillName), false)
+	root, err := openManagedSkill(directory, false)
 	if err != nil || root == nil {
 		return skillNotInstalled, err
 	}
@@ -149,7 +148,7 @@ func upgradeSkillBootstrap(root *os.Root) (err error) {
 }
 
 func removeSkill(directory string) (string, error) {
-	root, err := openSkillPath(filepath.Join(directory, skillName), false)
+	root, err := openManagedSkill(directory, false)
 	if err != nil || root == nil {
 		return skillNotInstalled, err
 	}
@@ -169,8 +168,7 @@ func removeSkill(directory string) (string, error) {
 	if len(entries) != 0 {
 		return "Removed", nil
 	}
-	// Reopen the parent using the same no-symlink traversal.
-	parent, err := openSkillPath(directory, false)
+	parent, err := openSkillBase(directory, false)
 	if err != nil || parent == nil {
 		return "Removed", err
 	}
@@ -199,9 +197,22 @@ func checkSkillBootstrap(root *os.Root) (string, error) {
 	if !slices.ContainsFunc(known, func(s string) bool { return int64(len(s)) == info.Size() }) {
 		return "", foreign
 	}
-	content, err := root.ReadFile(skillFilename)
+	file, err := root.Open(skillFilename)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", skillFilename, err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return "", fmt.Errorf("%s changed while checking ownership; retry", skillFilename)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, info.Size()+1))
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", skillFilename, err)
+	}
+	current, err := root.Lstat(skillFilename)
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(info, current) {
+		return "", fmt.Errorf("%s changed while checking ownership; retry", skillFilename)
 	}
 	if !slices.Contains(known, string(content)) {
 		return "", foreign
@@ -209,31 +220,41 @@ func checkSkillBootstrap(root *os.Root) (string, error) {
 	return string(content), nil
 }
 
-// openSkillPath walks from the filesystem root with directory handles and
-// rejects symlinks in every component, including dangling links. A missing
-// path returns nil when create is false.
-func openSkillPath(path string, create bool) (*os.Root, error) {
+func openManagedSkill(directory string, create bool) (*os.Root, error) {
+	root, err := openSkillBase(directory, create)
+	if err != nil || root == nil {
+		return nil, err
+	}
+	defer root.Close()
+	return openSkillPathComponent(root, skillName, create)
+}
+
+// The selected skills base is user-controlled and may have symlinked ancestors
+// (notably /var and /tmp on macOS). Only hue-cli/SKILL.md is our managed tail.
+func openSkillBase(path string, create bool) (*os.Root, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve skills directory: %w", err)
 	}
-	volume := filepath.VolumeName(absolute) + string(filepath.Separator)
-	root, err := os.OpenRoot(volume)
+	root, err := os.OpenRoot(absolute)
+	if err == nil {
+		return root, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("open skills base: %w", err)
+	}
+	if _, statErr := os.Lstat(absolute); statErr == nil {
+		return nil, fmt.Errorf("skills base is a dangling symlink: %s", absolute)
+	}
+	if !create {
+		return nil, nil
+	}
+	parent, err := openSkillBase(filepath.Dir(absolute), true)
 	if err != nil {
-		return nil, fmt.Errorf("open filesystem root: %w", err)
+		return nil, err
 	}
-	for _, component := range strings.Split(strings.TrimPrefix(absolute, volume), string(filepath.Separator)) {
-		if component == "" {
-			continue
-		}
-		next, openErr := openSkillPathComponent(root, component, create)
-		_ = root.Close()
-		if openErr != nil || next == nil {
-			return nil, openErr
-		}
-		root = next
-	}
-	return root, nil
+	defer parent.Close()
+	return openSkillPathComponent(parent, filepath.Base(absolute), true)
 }
 
 func openSkillPathComponent(root *os.Root, name string, create bool) (*os.Root, error) {
@@ -256,6 +277,12 @@ func openSkillPathComponent(root *os.Root, name string, create bool) (*os.Root, 
 	next, err := root.OpenRoot(name)
 	if err != nil {
 		return nil, fmt.Errorf("open skill directory %s: %w", name, err)
+	}
+	opened, err := next.Stat(".")
+	current, currentErr := root.Lstat(name)
+	if err != nil || currentErr != nil || !current.IsDir() || !os.SameFile(info, opened) || !os.SameFile(info, current) {
+		_ = next.Close()
+		return nil, fmt.Errorf("skill directory %s changed while opening; retry", name)
 	}
 	return next, nil
 }

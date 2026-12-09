@@ -9,14 +9,9 @@ import (
 	"testing"
 )
 
-// skillDir returns a symlink-free temporary directory (macOS /var is a symlink).
 func skillDir(t *testing.T) string {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dir
+	return t.TempDir()
 }
 
 func skill(t *testing.T, args ...string) (string, error) {
@@ -149,17 +144,47 @@ func TestSkillRefusesForeignModifiedAndSymlinkedFiles(t *testing.T) {
 			})
 		}
 	}
-	t.Run("ancestor-symlink", func(t *testing.T) {
-		outside := skillDir(t)
-		link := filepath.Join(skillDir(t), "skills")
-		mustSymlink(t, outside, link)
-		if _, err := skill(t, "install", "--skills-dir", link); err == nil {
-			t.Fatal("symlinked skills root accepted")
+}
+
+func TestSkillAllowsSelectedBaseAndAncestorSymlinks(t *testing.T) {
+	for _, tail := range []string{"", "new/skills"} {
+		t.Run(tail, func(t *testing.T) {
+			outside := skillDir(t)
+			link := filepath.Join(skillDir(t), "selected")
+			mustSymlink(t, outside, link)
+			base := filepath.Join(link, tail)
+			target := filepath.Join(outside, tail, "hue-cli", "SKILL.md")
+			for _, action := range []string{"install", "update"} {
+				if _, err := skill(t, action, "--skills-dir", base); err != nil {
+					t.Fatal(err)
+				}
+				assertFile(t, target, skillBootstrap, 0o600)
+			}
+			if _, err := skill(t, "remove", "--skills-dir", base); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("managed skill left behind: %v", err)
+			}
+		})
+	}
+}
+
+func TestSkillBridgeFlagIsRejectedBeforeFilesystemWrites(t *testing.T) {
+	base := filepath.Join(skillDir(t), "absent")
+	for _, action := range []string{"show", "install", "update", "remove"} {
+		args := []string{"--bridge", testBridgeID, action}
+		if action != "show" {
+			args = append(args, "--skills-dir", base)
 		}
-		if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-			t.Fatal("installed through a symlink")
+		out, err := skill(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "--bridge") || out != "" {
+			t.Fatalf("ignored --bridge: %q, %v", out, err)
 		}
-	})
+	}
+	if _, err := os.Lstat(base); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("invalid flag created skill directories")
+	}
 }
 
 func TestSkillRemovePreservesNeighbours(t *testing.T) {

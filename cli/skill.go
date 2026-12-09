@@ -49,7 +49,9 @@ func newSkillCommand() *cobra.Command {
 			Long: action.short + ".\n\nManages ~/.agents/skills and the skills directories of detected agents:\n" +
 				"Claude, Copilot, Codex (legacy), Cursor, Gemini and OpenCode. Only agents whose\n" +
 				"configuration directory exists are selected. --skills-dir overrides detection;\n" +
-				"hue-cli/SKILL.md is appended. Modified or foreign files and symlinks are refused.",
+				"hue-cli/SKILL.md is appended. Symlinks in that managed tail and modified or foreign\n" +
+				"files are refused; the selected base may have symlinked ancestors. Do not edit\n" +
+				"managed files concurrently with install, update or remove.",
 			RunE: func(cmd *cobra.Command, _ []string) error { return runSkillAction(cmd, action.name) },
 		}
 		child.Flags().String("skills-dir", "", "Use only this skills root instead of automatic detection")

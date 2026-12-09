@@ -114,10 +114,6 @@ func TestResourceListsAndOutputModes(t *testing.T) {
 					t.Fatalf("not an ID-sorted array: %s", out)
 				}
 			}
-			out, _, err := call(t, name, "list")
-			if err != nil || !strings.Contains(out, "ID") || !strings.Contains(out, "Desk") || !strings.Contains(out, "42") || !strings.Contains(out, "false") || json.Valid([]byte(out)) {
-				t.Fatalf("human table missing state: %s (%v)", out, err)
-			}
 		})
 	}
 }
@@ -152,6 +148,10 @@ func TestMotionZonesUseTopLevelNameAndPreserveFields(t *testing.T) {
 		case r.Method == "PUT" && r.URL.Path == "/clip/v2/resource/motion_area_configuration/"+testID:
 			puts.Add(1)
 			fmt.Fprintf(w, `{"errors":[],"data":[{"rid":%q,"rtype":"motion_area_configuration"}]}`, testID)
+		case r.URL.Path == "/clip/v2/resource/room":
+			fmt.Fprintf(w, `{"errors":[],"data":[{"id":%q,"type":"room","metadata":{"name":"Køkken"}}]}`, secondID)
+		case r.URL.Path == "/clip/v2/resource/zone":
+			fmt.Fprint(w, `{"errors":[],"data":[]}`)
 		default:
 			t.Errorf("unexpected motion-zone request: %s %s", r.Method, r.URL.Path)
 		}
@@ -162,7 +162,7 @@ func TestMotionZonesUseTopLevelNameAndPreserveFields(t *testing.T) {
 		t.Fatalf("motion-zone state was lost: %s, %v", out, err)
 	}
 	out, _, err = call(t, "motion-zones", "list")
-	if err != nil || !strings.Contains(out, "Motion area køkken") || !strings.Contains(out, "ENABLED") || strings.Contains(out, "OWNER") {
+	if err != nil || !strings.Contains(out, "Motion area køkken") || !strings.Contains(out, "disabled") || !strings.Contains(out, "Køkken (room)") || strings.Contains(out, testID) {
 		t.Fatalf("human list lacks the zone name or shows empty columns: %s, %v", out, err)
 	}
 	out, _, err = call(t, "motion-zones", "enable", "motion AREA køkken", "--json")

@@ -72,17 +72,41 @@ hue-cli motion-zones disable Hallway
 hue-cli motion-zones enable Hallway
 ```
 
-Names match exactly first, then case-insensitively. A name matching several
-resources is an error listing each candidate's ID; nothing is changed. Scene
-names repeat across rooms and zones, so scenes also accept `ROOM/SCENE` (or
-`ZONE/SCENE`). Hue `grouped_light` services have no names, so `groups` takes
-IDs only; use `rooms` or `zones` by name instead. Add `--json` to any root
-command for JSON output.
+Names match exactly first, then case-insensitively. Ambiguous names fail without
+changing anything and suggest qualified names when available. Scenes accept
+`ROOM/SCENE` or `ZONE/SCENE`, even when the bare name is unique; lights also accept
+`ROOM/LIGHT`. For example, use `lights get "Office/Desk"` when several rooms have
+a Desk light. If names and location still cannot distinguish resources, the CLI
+shows their IDs instead of guessing. Hue `grouped_light` services have no names,
+so `groups` remains ID-only; use `rooms` or `zones` by name instead.
+
+Default output is for people: lists are sorted by name, lights and containers
+show on/off and brightness, scenes show their room/zone and status, and
+motion-aware zones show enabled/disabled and health. Details summarize the
+resource rather than dumping JSON. UUIDs are omitted unless needed to distinguish
+otherwise identical names or address an unnamed resource. For example:
+
+```text
+$ hue-cli scenes list
+SCENE   ROOM / ZONE     STATUS
+Dimmed  Kontoret (room) inactive
+Relax   Stue (room)     active
+Relax   Upstairs (zone) inactive
+
+$ hue-cli scenes activate Stue/Relax
+Accepted: Relax in Stue - activate scene.
+```
+
+`Accepted` confirms the bridge accepted the request, not that lights have
+finished changing. Add `--json` for the unchanged raw, ID-sorted resource format.
+Human context requires extra read-only room/zone or group-state lookups; failures
+are reported rather than silently presenting guessed names or states.
 
 `groups` exposes Hue `grouped_light` services. `rooms` and `zones` expose their
 named containers; `get` includes their `grouped_light` state, and `set` resolves
-the container's service ID before sending a single grouped-light update. Empty
-or ambiguous group services are errors, never guessed. Scene activation uses
+the container's service ID before sending a single grouped-light update.
+Containers without a light service remain readable (shown as `no light service`)
+but cannot be switched. Invalid or ambiguous services are errors, never guessed. Scene activation uses
 `recall.action=active`. Creating/deleting resources is intentionally out of scope.
 
 Brightness is a finite percentage from 0 through 100. Setting brightness alone
@@ -124,7 +148,8 @@ hue-cli agent motion-zones disable MOTION_AREA_CONFIGURATION_UUID
 Discovery and pairing stay root commands, because pairing needs a person to
 press the bridge link button. Resource lists are arrays sorted by resource ID
 (`[]` when empty); `get` returns one resource object with Hue field names and
-state. Room/zone `get` adds a `grouped_light` object. Writes return
+state. Room/zone `get` adds a `grouped_light` object when that service exists;
+containers without one are returned without fabricated state. Writes return
 `{"accepted":true,"id":"...","type":"light"}` with the relevant resource type.
 This acknowledges bridge acceptance, **not** physical state convergence; read
 state afterward when necessary. Bridge listing and pairing output omit
@@ -171,14 +196,25 @@ hue-cli skill install --skills-dir /path/to/skills
 `install` is repeatable and upgrades an unmodified earlier version. `update`
 only touches roots that already have the skill and fails if none do. `remove`
 deletes only an unmodified skill file, and its directory only when empty.
-Modified or foreign `SKILL.md` files and symlinks anywhere in the path are
-refused: move them aside manually. A conflict in one root is reported without
+The selected skills base can be symlinked or have symlinked ancestors, including
+macOS `/var` and `/tmp`. Symlinks in the managed `hue-cli/SKILL.md` tail and
+modified or foreign files are refused: move them aside manually.
+A conflict in one root is reported without
 blocking the others; the command then exits nonzero. `--skills-dir` disables
 detection and uses only that root; `-v` reports each path and its outcome.
+`--bridge` is rejected for all skill commands: skills are local and bridge-independent.
+
+Do not edit or replace managed skill files concurrently with these commands.
+Ownership is checked by exact content and file identity, including a recheck
+before an upgrade. Portable rename/unlink is not a conditional filesystem
+transaction: a concurrent replacement after the final check can still be
+overwritten or removed. The installer does not claim protection against another
+process modifying the same directory at that instant.
 
 ## Shell completion
 
-Cobra provides Bash, Zsh, Fish and PowerShell scripts:
+Cobra provides Bash, Zsh, Fish and PowerShell scripts. Bash also requires the
+`bash-completion` package to be installed and loaded in the shell:
 
 ```sh
 source <(hue-cli completion bash)
@@ -191,11 +227,18 @@ hue-cli completion powershell | Out-String | Invoke-Expression
 ```
 
 Resource completion performs a read-only bridge lookup with a two-second
-timeout. Root commands complete names by case-insensitive prefix, with IDs as
-descriptions where the shell supports them; Bash escapes spaces in the inserted
-name. Duplicate names complete as IDs (scenes as `ROOM/SCENE` when that is
-unique). `hue-cli agent` commands complete IDs, with names as descriptions.
+timeout. Root commands complete names with room/zone context where available;
+both unique bare names and qualified names are offered. Typed prefix casing is
+preserved so case-sensitive shell filtering cannot discard a case-insensitive
+name match (`stue/rea<Tab>` completes to `stue/read`). Bash escapes spaces in the
+inserted name. Duplicate names use `ROOM/NAME` when possible, and fall back to
+IDs only when human context cannot distinguish them. `hue-cli agent` commands
+complete IDs, with names as descriptions.
 `--bridge` completion uses saved IDs. No completion operation changes bridge state.
+For Bash and Zsh, start with an unquoted prefix (`bad<Tab>`); the shell inserts
+the necessary escaping for spaces. The generated Cobra scripts do not complete
+inside an unfinished single or double quote. Complete first, or escape an
+already-typed space as `bad\ d<Tab>`.
 
 ## Development
 
@@ -211,3 +254,9 @@ make test   # offline fake HTTPS bridge tests, including the race detector
 
 Tests use temporary home directories and fake bridges. They never use saved
 user credentials or change live lights, scenes, zones, or bridge configuration.
+The interactive completion tests press Tab through real Bash Readline and Zsh
+ZLE in pseudo-terminals, without executing the completed commands. They need
+Python 3 (standard library only) and the corresponding shell; Bash additionally
+needs `bash-completion`. Set `HUE_BASH_COMPLETION=/path/to/bash_completion` for a
+nonstandard installation. Missing optional shell dependencies are reported as
+skipped tests.

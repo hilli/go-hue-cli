@@ -72,6 +72,29 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 			if err != nil {
 				return err
 			}
+			if !agent && !a.json {
+				named, err := c.Describe(cmd.Context(), spec.kind, items)
+				if err != nil {
+					return err
+				}
+				if (spec.kind == hue.KindRoom || spec.kind == hue.KindZone) && len(items) != 0 {
+					groups, err := c.List(cmd.Context(), hue.KindGroupedLight)
+					if err != nil {
+						return err
+					}
+					for i := range named {
+						for _, group := range groups {
+							if group.Reference("owner") == (hue.Reference{ID: named[i].ID, Type: spec.kind}) {
+								named[i].Resource, err = withGroupState(named[i].Resource, group)
+								if err != nil {
+									return err
+								}
+							}
+						}
+					}
+				}
+				return humanResources(a.out, spec.kind, named, false)
+			}
 			return a.emit(items, agent)
 		}
 		return cmd
@@ -102,7 +125,14 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 		}
 		defer c.Close()
 		ctx := cmd.Context()
-		id, err := c.Resolve(ctx, spec.kind, ref)
+		var id string
+		var named hue.Named
+		if agent || a.json {
+			id, err = c.Resolve(ctx, spec.kind, ref)
+		} else {
+			named, err = c.ResolveNamed(ctx, spec.kind, ref)
+			id = named.ID
+		}
 		if err != nil {
 			return err
 		}
@@ -111,6 +141,10 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 			item, err := c.Get(ctx, spec.kind, id)
 			if err != nil {
 				return err
+			}
+			if !agent && !a.json {
+				named.Resource = item
+				return humanResources(a.out, spec.kind, []hue.Named{named}, true)
 			}
 			return a.emit(item, agent)
 		case "set":
@@ -122,6 +156,9 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 		}
 		if err != nil {
 			return err
+		}
+		if !agent && !a.json {
+			return humanConfirmation(a.out, named, action, state)
 		}
 		return a.emit(map[string]any{"id": id, "type": spec.kind, "accepted": true}, agent)
 	}
@@ -149,8 +186,7 @@ func parseState(cmd *cobra.Command) (hue.State, error) {
 	return state, state.Validate()
 }
 
-// completeResources suggests unique names (with IDs as descriptions) for human
-// commands and IDs (with names as descriptions) for agent commands. It only reads.
+// completeResources suggests named human targets or stable agent IDs. It only reads.
 func (a *app) completeResources(kind string, agent bool) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
 		if len(args) > 0 {
@@ -172,13 +208,21 @@ func (a *app) completeResources(kind string, agent bool) cobra.CompletionFunc {
 }
 
 func completionCandidates(items []hue.Named, prefix string, names bool) []string {
-	lower := strings.ToLower(prefix)
 	var values []string
 	for _, item := range items {
-		if names && item.Label != "" && strings.HasPrefix(strings.ToLower(item.Label), lower) {
-			values = append(values, item.Label+"\t"+item.ID)
+		if names {
+			for _, alias := range item.Aliases {
+				candidate, ok := completionPrefix(alias, prefix)
+				if ok {
+					description := item.Location
+					if description == "" {
+						description = item.Resource.Text("type")
+					}
+					values = append(values, candidate+"\t"+hue.Printable(description))
+				}
+			}
 		}
-		if (!names || prefix != "" || item.Label == "") && strings.HasPrefix(item.ID, prefix) {
+		if (!names || prefix != "" || len(item.Aliases) == 0) && strings.HasPrefix(item.ID, prefix) {
 			description := item.Qualified
 			if description == "" {
 				description = item.Name
@@ -192,4 +236,14 @@ func completionCandidates(items []hue.Named, prefix string, names bool) []string
 	}
 	sort.Strings(values)
 	return values
+}
+
+// Keep the typed prefix's case: shells may filter candidates case-sensitively
+// even though Hue name resolution is case-insensitive.
+func completionPrefix(name, prefix string) (string, bool) {
+	n, p := []rune(name), []rune(prefix)
+	if len(p) > len(n) || !strings.EqualFold(string(n[:len(p)]), prefix) {
+		return "", false
+	}
+	return prefix + string(n[len(p):]), true
 }

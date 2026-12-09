@@ -66,7 +66,8 @@ on; send `--on true` as well when the user wants it on.
 - `list` prints a JSON array of Hue v2 resources as the bridge returned them,
   sorted by `id`; an empty result is `[]`.
 - `get` prints one resource object. Room and zone objects also include a
-  `grouped_light` object with the group's `on` and `dimming` state.
+  `grouped_light` object with the group's `on` and `dimming` state when a light
+  service exists. Empty containers remain readable without that extra field.
 - Writes print `{"id":"…","type":"…","accepted":true}`. For rooms and zones,
   the id and type are the room or zone; the bridge applies the change to its
   `grouped_light` service.
@@ -82,6 +83,11 @@ Rooms and zones are named containers; switching them changes all their lights
 through their `grouped_light` service. `groups` are those `grouped_light`
 services, which have no names. Prefer rooms or zones when the user names a
 place.
+Containers with no `grouped_light` service cannot be switched; do not infer an
+off state from a missing service.
+
+Default root-command output is a human summary with resolved names and places.
+Do not parse it: use `agent` or `--json` for full resources and stable IDs.
 
 ## Scenes
 
