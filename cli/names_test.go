@@ -25,6 +25,13 @@ const (
 // names, and counts writes.
 func namedBridge(t *testing.T, puts *atomic.Int32, paths *[]string) map[string][]hue.Resource {
 	t.Helper()
+	return namedBridgeWith(t, puts, paths, nil)
+}
+
+// namedBridgeWith lets onPut inspect a write and answer it instead, by
+// returning true.
+func namedBridgeWith(t *testing.T, puts *atomic.Int32, paths *[]string, onPut func(http.ResponseWriter, *http.Request) bool) map[string][]hue.Resource {
+	t.Helper()
 	fixtures := map[string]string{
 		"light": fmt.Sprintf(`[
 			{"id":%q,"type":"light","metadata":{"name":"Entre skohylde"},"on":{"on":true},"dimming":{"brightness":49.8}},
@@ -64,6 +71,9 @@ func namedBridge(t *testing.T, puts *atomic.Int32, paths *[]string) map[string][
 		parts := strings.Split(r.URL.Path, "/")
 		if r.Method == "PUT" {
 			puts.Add(1)
+			if onPut != nil && onPut(w, r) {
+				return
+			}
 			fmt.Fprintf(w, `{"errors":[],"data":[{"rid":%q,"rtype":%q}]}`, parts[5], parts[4])
 			return
 		}
@@ -171,6 +181,12 @@ func TestCompletionIsReadOnly(t *testing.T) {
 		{[]string{"scenes", "activate", "KØKKEN/"}, []string{"KØKKEN/Relax\tKøkken"}, nil},
 		{[]string{"agent", "lights", "get", ""}, []string{testID + "\tEntre skohylde", fourthID + "\tOffice/desk"}, []string{"Entre skohylde\t"}},
 		{[]string{"agent", "lights", "get", "Entre"}, nil, []string{"Entre skohylde"}},
+		{[]string{"lights", "set", "Entre skohylde", ""}, []string{"Bad dør\tlight", "Stue/Desk\tStue"}, []string{"Entre skohylde\t"}},
+		{[]string{"lights", "get", "Stue/Desk", "bad dør", "Off"}, []string{"Office/desk\tOffice"}, []string{"Stue/Desk", "Bad dør"}},
+		{[]string{"agent", "lights", "set", strings.ToUpper(testID), ""}, []string{secondID + "\tBad dør"}, []string{testID}},
+		{[]string{"groups", "set", "Stue", ""}, []string{"Office\troom", "zone/Køkken\tzone"}, []string{"Stue\t", "room/Stue"}},
+		{[]string{"scenes", "activate", "Read", ""}, nil, []string{"Stue/", "Read", "Køkken"}},
+		{[]string{"motion-zones", "enable", "Hallway", ""}, nil, []string{"Hallway"}},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -349,4 +365,231 @@ func TestGroupOwnerNames(t *testing.T) {
 			t.Fatalf("json write: %q, %v", out, err)
 		}
 	})
+}
+
+func TestMultipleTargetsResolveBeforeWriting(t *testing.T) {
+	const (
+		haveID      = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		haveGroupID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		loftID      = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+		unknownID   = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	)
+	// A second zone, and a room that has no grouped_light and so cannot be set.
+	bridge := func(t *testing.T, puts *atomic.Int32, paths *[]string, onPut func(http.ResponseWriter, *http.Request) bool) {
+		data := namedBridgeWith(t, puts, paths, onPut)
+		for kind, raw := range map[string]string{
+			"zone":          fmt.Sprintf(`{"id":%q,"type":"zone","metadata":{"name":"Have"},"children":[],"services":[{"rid":%q,"rtype":"grouped_light"}]}`, haveID, haveGroupID),
+			"room":          fmt.Sprintf(`{"id":%q,"type":"room","metadata":{"name":"Loft"},"children":[],"services":[]}`, loftID),
+			"grouped_light": fmt.Sprintf(`{"id":%q,"type":"grouped_light","owner":{"rid":%q,"rtype":"zone"},"on":{"on":true}}`, haveGroupID, haveID),
+		} {
+			var item hue.Resource
+			if err := json.Unmarshal([]byte(raw), &item); err != nil {
+				t.Fatal(err)
+			}
+			data[kind] = append(data[kind], item)
+		}
+	}
+	writePaths := func(paths []string) (puts []string, readAfterWrite bool) {
+		for _, p := range paths {
+			if strings.HasPrefix(p, "PUT ") {
+				puts = append(puts, strings.TrimPrefix(p, "PUT /clip/v2/resource/"))
+			} else if len(puts) != 0 {
+				readAfterWrite = true
+			}
+		}
+		return puts, readAfterWrite
+	}
+
+	sets := []struct {
+		args   []string
+		ids    []string
+		writes []string
+	}{
+		{[]string{"lights", "set", "Entre skohylde", "Bad dør", "--off"}, nil, []string{"light/" + testID, "light/" + secondID}},
+		{[]string{"rooms", "set", "Office", "Stue", "--off"}, nil, []string{"grouped_light/" + secondID, "grouped_light/" + testID}},
+		{[]string{"zones", "set", "Køkken", "Have", "--off"}, nil, []string{"grouped_light/" + thirdID, "grouped_light/" + haveGroupID}},
+		{[]string{"groups", "set", "Stue", "zone/Køkken", "--off"}, nil, []string{"grouped_light/" + testID, "grouped_light/" + thirdID}},
+		{[]string{"agent", "lights", "set", testID, secondID, "--off"}, []string{testID, secondID}, []string{"light/" + testID, "light/" + secondID}},
+		{[]string{"agent", "rooms", "set", officeID, roomID, "--off"}, []string{officeID, roomID}, []string{"grouped_light/" + secondID, "grouped_light/" + testID}},
+		{[]string{"agent", "zones", "set", zoneID, haveID, "--off"}, []string{zoneID, haveID}, []string{"grouped_light/" + thirdID, "grouped_light/" + haveGroupID}},
+		{[]string{"agent", "groups", "set", testID, thirdID, "--off"}, []string{testID, thirdID}, []string{"grouped_light/" + testID, "grouped_light/" + thirdID}},
+	}
+	for _, tt := range sets {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			var puts atomic.Int32
+			var paths []string
+			bridge(t, &puts, &paths, func(_ http.ResponseWriter, r *http.Request) bool {
+				var body any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if got, _ := json.Marshal(body); string(got) != `{"on":{"on":false}}` {
+					t.Errorf("--off sent %s", got)
+				}
+				return false
+			})
+			out, _, err := call(t, tt.args...)
+			writes, readAfterWrite := writePaths(paths)
+			if err != nil || strings.Join(writes, " ") != strings.Join(tt.writes, " ") || readAfterWrite {
+				t.Fatalf("set: %v, writes %v, paths %v", err, writes, paths)
+			}
+			if tt.ids == nil {
+				if strings.Count(out, "Accepted: ") != 2 || strings.Count(out, " - off.\n") != 2 || uuidOutput.MatchString(out) {
+					t.Fatalf("human output: %q", out)
+				}
+				return
+			}
+			var results []writeResult
+			if json.Unmarshal([]byte(out), &results) != nil || len(results) != 2 {
+				t.Fatalf("agent output: %s", out)
+			}
+			for i, result := range results {
+				if !result.Accepted || result.ID != tt.ids[i] || result.Type != kindOf(tt.args[1]) || result.Error != "" {
+					t.Fatalf("agent result %d: %s", i, out)
+				}
+			}
+		})
+	}
+
+	gets := []struct {
+		args, want []string
+	}{
+		{[]string{"lights", "get", "Bad dør", "Entre skohylde"}, []string{"Bad dør", "Entre skohylde"}},
+		{[]string{"rooms", "get", "Office", "Stue", "Loft"}, []string{"Office", "Stue", "Loft"}},
+		{[]string{"zones", "get", "Have", "Køkken"}, []string{"Have", "Køkken"}},
+		{[]string{"groups", "get", "Office", "zone/Køkken"}, []string{"Office", "Køkken"}},
+		{[]string{"agent", "lights", "get", secondID, testID}, []string{secondID, testID}},
+		{[]string{"agent", "rooms", "get", officeID, loftID}, []string{officeID, loftID}},
+		{[]string{"agent", "zones", "get", haveID, zoneID}, []string{haveID, zoneID}},
+		{[]string{"agent", "groups", "get", secondID, thirdID}, []string{secondID, thirdID}},
+		{[]string{"lights", "get", "Bad dør", testID, "--json"}, []string{secondID, testID}},
+	}
+	for _, tt := range gets {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			var puts atomic.Int32
+			var paths []string
+			bridge(t, &puts, &paths, nil)
+			out, _, err := call(t, tt.args...)
+			if err != nil || puts.Load() != 0 {
+				t.Fatalf("get: %v", err)
+			}
+			if tt.args[0] != "agent" && !strings.Contains(strings.Join(tt.args, " "), "--json") {
+				blocks := strings.Split(strings.TrimSpace(out), "\n\n")
+				if len(blocks) != len(tt.want) || uuidOutput.MatchString(out) {
+					t.Fatalf("human get: %q", out)
+				}
+				for i, want := range tt.want {
+					if !strings.Contains(blocks[i], want) {
+						t.Fatalf("block %d lacks %q: %q", i, want, out)
+					}
+				}
+				return
+			}
+			var items []hue.Resource
+			if json.Unmarshal([]byte(out), &items) != nil || len(items) != len(tt.want) {
+				t.Fatalf("JSON get: %s", out)
+			}
+			for i, want := range tt.want {
+				if items[i].Text("id") != want || !strings.Contains(strings.Join(paths, " "), "GET /clip/v2/resource/"+items[i].Text("type")+"/"+want) {
+					t.Fatalf("item %d is not %s: %s (%v)", i, want, out, paths)
+				}
+			}
+		})
+	}
+
+	failures := []struct {
+		args, want []string
+	}{
+		{[]string{"lights", "set", "Entre skohylde", "DESK", "--off"}, []string{`"DESK" is ambiguous`, "1 of 2", "nothing was changed"}},
+		{[]string{"lights", "set", "Entre skohylde", "Nope", "--off", "--json"}, []string{`no light named "Nope"`, "nothing was changed"}},
+		{[]string{"lights", "set", "Nope", "DESK", "--on", "true"}, []string{"2 of 2", `"Nope"`, `"DESK"`}},
+		{[]string{"lights", "set", testID, unknownID, "--off", "--json"}, []string{unknownID + " not found"}},
+		{[]string{"agent", "lights", "set", testID, unknownID, "--off"}, []string{unknownID + " not found", "nothing was changed"}},
+		{[]string{"rooms", "set", "Stue", "Loft", "--off"}, []string{"Loft: ", "nothing was changed"}},
+		{[]string{"agent", "rooms", "set", roomID, loftID, "--brightness", "5"}, []string{loftID + ": ", "nothing was changed"}},
+		{[]string{"groups", "set", "Stue", "Nope", "--off"}, []string{`"Nope"`, "nothing was changed"}},
+	}
+	for _, tt := range failures {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			var puts atomic.Int32
+			var paths []string
+			bridge(t, &puts, &paths, nil)
+			out, _, err := call(t, tt.args...)
+			if err == nil || out != "" || puts.Load() != 0 {
+				t.Fatalf("preflight failure wrote or printed: %q, %v, puts=%d", out, err, puts.Load())
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q lacks %q", err, want)
+				}
+			}
+		})
+	}
+
+	t.Run("aliases-write-once", func(t *testing.T) {
+		var puts atomic.Int32
+		var paths []string
+		bridge(t, &puts, &paths, nil)
+		out, _, err := call(t, "lights", "set", "Entre skohylde", "entre SKOHYLDE", testID, "--off", "--json")
+		var results []writeResult
+		if err != nil || puts.Load() != 1 || json.Unmarshal([]byte(out), &results) != nil || len(results) != 1 || results[0].ID != testID {
+			t.Fatalf("dedup: %s, %v, puts=%d", out, err, puts.Load())
+		}
+	})
+
+	failSecond := func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/"+secondID) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		return false
+	}
+	t.Run("partial-failure-human", func(t *testing.T) {
+		var puts atomic.Int32
+		var paths []string
+		bridge(t, &puts, &paths, failSecond)
+		out, _, err := call(t, "lights", "set", "Entre skohylde", "Bad dør", "Stue/Desk", "--off")
+		if err == nil || out != "Accepted: Entre skohylde - off.\n" || puts.Load() != 2 {
+			t.Fatalf("partial failure: %q, %v, puts=%d", out, err, puts.Load())
+		}
+		for _, want := range []string{"Bad dør: ", "HTTP 500", "not attempted: Desk in Stue"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q lacks %q", err, want)
+			}
+		}
+	})
+	t.Run("partial-failure-json", func(t *testing.T) {
+		var puts atomic.Int32
+		var paths []string
+		bridge(t, &puts, &paths, failSecond)
+		out, _, err := call(t, "agent", "lights", "set", testID, secondID, thirdID, "--off")
+		var results []writeResult
+		if err == nil || puts.Load() != 2 || json.Unmarshal([]byte(out), &results) != nil || len(results) != 3 {
+			t.Fatalf("partial failure: %s, %v, puts=%d", out, err, puts.Load())
+		}
+		if !results[0].Accepted || results[0].Error != "" ||
+			results[1].Accepted || !strings.Contains(results[1].Error, "HTTP 500") || results[1].ID != secondID ||
+			results[2].Accepted || results[2].Error != "not attempted after an earlier failure" || results[2].ID != thirdID {
+			t.Fatalf("partial failure results: %s", out)
+		}
+	})
+}
+
+func TestOnOffFlags(t *testing.T) {
+	var count atomic.Int32
+	installBridge(t, func(http.ResponseWriter, *http.Request) { count.Add(1) })
+	for args, want := range map[string]string{
+		"--on true --off":  "use either --on or --off, not both",
+		"--off --on=false": "use either --on or --off, not both",
+		"--off=false":      "--off takes no value; use --on true to switch on",
+		"--on yes":         "--on must be exactly true or false",
+	} {
+		t.Run(args, func(t *testing.T) {
+			_, _, err := call(t, append([]string{"lights", "set", testID}, strings.Fields(args)...)...)
+			if err == nil || err.Error() != want {
+				t.Fatalf("error %v, want %q", err, want)
+			}
+		})
+	}
+	if count.Load() != 0 {
+		t.Fatalf("rejected flags made %d requests", count.Load())
+	}
 }

@@ -233,7 +233,8 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 	return writeTable(out, rows)
 }
 
-func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.State) error {
+// humanTarget names a resource for confirmations and per-target errors.
+func humanTarget(n hue.Named) string {
 	name := displayName(n)
 	if n.Location != "" {
 		name += " in " + n.Location
@@ -241,6 +242,10 @@ func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.Stat
 	if n.Resource.Text("type") == hue.KindGroupedLight && n.Name != "" && (n.PlaceType == hue.KindRoom || n.PlaceType == hue.KindZone) {
 		name += " (" + n.PlaceType + ")"
 	}
+	return hue.Printable(name)
+}
+
+func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.State) error {
 	var changes []string
 	switch action {
 	case "activate":
@@ -259,7 +264,7 @@ func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.Stat
 			changes = append(changes, fmt.Sprintf("brightness %g%%", *state.Brightness))
 		}
 	}
-	_, err := fmt.Fprintf(out, "Accepted: %s - %s.\n", hue.Printable(name), strings.Join(changes, ", "))
+	_, err := fmt.Fprintf(out, "Accepted: %s - %s.\n", humanTarget(n), strings.Join(changes, ", "))
 	return err
 }
 

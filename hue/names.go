@@ -169,20 +169,64 @@ func (c *Client) Resolve(ctx context.Context, kind, ref string) (string, error) 
 
 // ResolveNamed also resolves IDs to names for human confirmations before writing.
 func (c *Client) ResolveNamed(ctx context.Context, kind, ref string) (Named, error) {
-	if strings.TrimSpace(ref) == "" {
-		return Named{}, fmt.Errorf("%s name must not be empty", nouns[kind])
-	}
-	items, err := c.Named(ctx, kind)
+	targets, err := c.ResolveAll(ctx, kind, []string{ref}, true)
 	if err != nil {
 		return Named{}, err
 	}
+	return targets[0], nil
+}
+
+// ResolveAll resolves every ref from a single listing before anything can be
+// written, so an unknown or ambiguous ref fails the whole command. IDs must
+// exist. Refs that resolve to the same resource are returned once, in order.
+// Without names, only IDs match and no room/zone context is read.
+func (c *Client) ResolveAll(ctx context.Context, kind string, refs []string, names bool) ([]Named, error) {
+	for _, ref := range refs {
+		if strings.TrimSpace(ref) == "" {
+			return nil, fmt.Errorf("%s name must not be empty", nouns[kind])
+		}
+	}
+	var items []Named
+	if names {
+		var err error
+		if items, err = c.Named(ctx, kind); err != nil {
+			return nil, err
+		}
+	} else {
+		listed, err := c.List(ctx, kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range listed {
+			items = append(items, Named{ID: item.Text("id"), Resource: item})
+		}
+	}
+	var targets []Named
+	var errs []error
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		n, err := resolveIn(items, kind, ref)
+		if err != nil {
+			errs = append(errs, err)
+		} else if !seen[n.ID] {
+			seen[n.ID] = true
+			targets = append(targets, n)
+		}
+	}
+	if len(refs) > 1 && len(errs) > 0 {
+		errs = append([]error{fmt.Errorf("%d of %d %s targets could not be resolved; nothing was changed", len(errs), len(refs), nouns[kind])}, errs...)
+	}
+	return targets, errors.Join(errs...)
+}
+
+func resolveIn(items []Named, kind, ref string) (Named, error) {
 	if ValidID(ref) {
 		for _, item := range items {
 			if strings.EqualFold(item.ID, ref) {
 				return item, nil
 			}
 		}
-		return Named{}, fmt.Errorf("%s ID not found; list resources to find current IDs", nouns[kind])
+		return Named{}, fmt.Errorf("%s ID %s not found; list resources to find current IDs", nouns[kind], strings.ToLower(ref))
 	}
 	matches := Match(items, ref)
 	switch len(matches) {

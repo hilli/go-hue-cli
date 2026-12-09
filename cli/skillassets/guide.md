@@ -27,7 +27,8 @@ When more than one bridge is paired, pass `--bridge BRIDGE_ID` on every command.
    `group.rid` against room or zone IDs. Ask the user when several resources
    match; never pick one silently.
 2. Read the resource with `get ID` before changing it.
-3. Perform the smallest requested change with the exact ID.
+3. Perform the smallest requested change with the exact IDs. Pass several IDs of
+   the same type to one `set` when the user names several targets.
 4. `{"id":"…","type":"…","accepted":true}` means the bridge accepted the
    request. It does not prove the physical result; read state again if the
    user needs confirmation. Do not retry writes blindly after an error.
@@ -37,17 +38,17 @@ When more than one bridge is paired, pass `--bridge BRIDGE_ID` on every command.
 ```text
 hue-cli agent bridges
 hue-cli agent lights list
-hue-cli agent lights get ID
-hue-cli agent lights set ID --on true|false [--brightness 0..100]
+hue-cli agent lights get ID...
+hue-cli agent lights set ID... [--on true|false | --off] [--brightness 0..100]
 hue-cli agent rooms list
-hue-cli agent rooms get ID
-hue-cli agent rooms set ID --on true|false [--brightness 0..100]
+hue-cli agent rooms get ID...
+hue-cli agent rooms set ID... [--on true|false | --off] [--brightness 0..100]
 hue-cli agent zones list
-hue-cli agent zones get ID
-hue-cli agent zones set ID --on true|false [--brightness 0..100]
+hue-cli agent zones get ID...
+hue-cli agent zones set ID... [--on true|false | --off] [--brightness 0..100]
 hue-cli agent groups list
-hue-cli agent groups get ID
-hue-cli agent groups set ID --on true|false [--brightness 0..100]
+hue-cli agent groups get ID...
+hue-cli agent groups set ID... [--on true|false | --off] [--brightness 0..100]
 hue-cli agent scenes list
 hue-cli agent scenes get ID
 hue-cli agent scenes activate ID
@@ -58,9 +59,15 @@ hue-cli agent motion-zones disable ID
 hue-cli agent events
 ```
 
-`set` needs `--on`, `--brightness`, or both. `--on` takes exactly `true` or
-`false`. `--brightness` is a percentage from 0 to 100 and does not turn a light
-on; send `--on true` as well when the user wants it on.
+`set` needs `--on` or `--off`, `--brightness`, or both. `--on` takes exactly
+`true` or `false`; `--off` takes no value and equals `--on false`. Never combine
+`--on` and `--off`. `--brightness` is a percentage from 0 to 100 and does not
+turn a light on; send `--on true` as well when the user wants it on.
+
+`ID...` accepts one or more IDs of that resource type. Every ID must exist, and
+rooms and zones must have a light service, before anything is written; otherwise
+nothing changes. Writes are then sent one at a time and stop at the first
+rejected target.
 
 ## Output
 
@@ -72,6 +79,12 @@ on; send `--on true` as well when the user wants it on.
 - Writes print `{"id":"…","type":"…","accepted":true}`. For rooms and zones,
   the id and type are the room or zone; the bridge applies the change to its
   `grouped_light` service.
+- With two or more IDs, `get` prints an array of resource objects and `set` an
+  array of write results, both in argument order with repeated IDs once. A
+  rejected write has `"accepted":false` and an `error`; later targets have
+  `"error":"not attempted after an earlier failure"` and the command exits 1.
+  Earlier `"accepted":true` entries were applied, so read state before retrying
+  only the failed and unattempted targets.
 - `events` continuously emits JSON Lines; see the stream contract below.
 
 Useful fields: lights and grouped lights have `on.on` and

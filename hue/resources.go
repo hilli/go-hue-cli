@@ -94,7 +94,7 @@ type State struct {
 // Validate rejects empty updates and brightness outside 0..100.
 func (s State) Validate() error {
 	if s.On == nil && s.Brightness == nil {
-		return errors.New("set requires --on and/or --brightness")
+		return errors.New("set requires --on, --off and/or --brightness")
 	}
 	if b := s.Brightness; b != nil && (math.IsNaN(*b) || math.IsInf(*b, 0) || *b < 0 || *b > 100) {
 		return errors.New("--brightness must be a finite number from 0 to 100")
@@ -102,11 +102,27 @@ func (s State) Validate() error {
 	return nil
 }
 
+// StateUpdate is a validated state write to a light or grouped_light.
+type StateUpdate struct {
+	kind, id string
+	body     map[string]any
+}
+
 // SetState updates a light or grouped_light. Rooms and zones update their
 // single grouped_light service; the container itself is never written.
 func (c *Client) SetState(ctx context.Context, kind, id string, s State) error {
-	if err := s.Validate(); err != nil {
+	update, err := c.PrepareState(ctx, kind, id, s)
+	if err != nil {
 		return err
+	}
+	return c.ApplyState(ctx, update)
+}
+
+// PrepareState validates a state change and finds the resource that receives
+// it, reading a room or zone to find its grouped_light. It never writes.
+func (c *Client) PrepareState(ctx context.Context, kind, id string, s State) (StateUpdate, error) {
+	if err := s.Validate(); err != nil {
+		return StateUpdate{}, err
 	}
 	body := map[string]any{}
 	if s.On != nil {
@@ -120,16 +136,21 @@ func (c *Client) SetState(ctx context.Context, kind, id string, s State) error {
 	case KindRoom, KindZone:
 		group, err := c.get(ctx, kind, id)
 		if err != nil {
-			return err
+			return StateUpdate{}, err
 		}
 		if id, err = groupedLightID(group); err != nil {
-			return err
+			return StateUpdate{}, err
 		}
 		kind = KindGroupedLight
 	default:
-		return errors.New("only lights, rooms, zones and groups support on/off and brightness")
+		return StateUpdate{}, errors.New("only lights, rooms, zones and groups support on/off and brightness")
 	}
-	return c.update(ctx, kind, id, body)
+	return StateUpdate{kind: kind, id: id, body: body}, nil
+}
+
+// ApplyState sends a prepared state update.
+func (c *Client) ApplyState(ctx context.Context, u StateUpdate) error {
+	return c.update(ctx, u.kind, u.id, u.body)
 }
 
 // ActivateScene recalls a scene with recall.action=active.

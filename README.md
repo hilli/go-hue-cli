@@ -85,18 +85,20 @@ spaces; non-ASCII names work as-is.
 hue-cli lights list
 hue-cli lights get "Entre skohylde"
 hue-cli lights set "Entre skohylde" --on true --brightness 45
-hue-cli lights set "Bad dør" --on false
-hue-cli lights set LIGHT_UUID --on false
+hue-cli lights set "Bad dør" --off
+hue-cli lights set "Bad dør" "Entre skohylde" --off
+hue-cli lights get "Bad dør" "Entre skohylde"
+hue-cli lights set LIGHT_UUID --off
 
 hue-cli rooms list
 hue-cli rooms get Stue
 hue-cli rooms set Stue --on true --brightness 30
 hue-cli zones list
-hue-cli zones set Upstairs --on false
+hue-cli zones set Upstairs Køkken --off
 hue-cli groups list
 hue-cli groups get Stue
 hue-cli groups set zone/Upstairs --on true
-hue-cli groups set Home --on false
+hue-cli groups set Home --off
 
 hue-cli scenes list
 hue-cli scenes get Stue/Relax
@@ -148,11 +150,24 @@ Containers without a light service remain readable (shown as `no light service`)
 but cannot be switched. Invalid or ambiguous services are errors, never guessed. Scene activation uses
 `recall.action=active`. Creating/deleting resources is intentionally out of scope.
 
-Brightness is a finite percentage from 0 through 100. Setting brightness alone
-does not implicitly turn a light on; use `--on true` when needed. The bridge
+`--off` is the same as `--on false`; `--on` still takes an explicit `true` or
+`false`, and combining `--on` with `--off` is rejected. Brightness is a finite
+percentage from 0 through 100. Setting brightness alone does not implicitly turn
+a light on; use `--on true` when needed. The bridge
 enforces device capabilities and may clamp supported brightness levels.
 With multiple paired bridges, add `--bridge BRIDGE_ID`; selection is otherwise
 automatic only when exactly one bridge is paired. IDs are scoped to that bridge.
+
+`get` and `set` for lights, rooms, zones and groups take several names or IDs;
+completion keeps offering the targets not yet given. Every target is resolved
+first, including each room's or zone's light service, so an unknown, ambiguous or
+unswitchable target fails the command before anything changes. Names that refer
+to the same resource are handled once. Writes are then sent one target at a
+time, and the bridge has no multi-resource transaction: if one is rejected, the
+command prints the targets already accepted, names the failed target and those
+not attempted, and exits 1. Read their state before retrying. Hue recommends
+about one group command per second, so large batches of rooms or groups may
+reach the bridge's rate limit, which is reported as an error.
 
 ### Motion-aware zones
 
@@ -233,7 +248,9 @@ IDs and always prints JSON, so results never depend on name matching:
 hue-cli agent bridges
 hue-cli agent lights list
 hue-cli agent lights get LIGHT_UUID
+hue-cli agent lights get LIGHT_UUID OTHER_LIGHT_UUID
 hue-cli agent --bridge BRIDGE_ID lights set LIGHT_UUID --on true
+hue-cli agent lights set LIGHT_UUID OTHER_LIGHT_UUID --off
 hue-cli agent rooms set ROOM_UUID --brightness 30
 hue-cli agent scenes activate SCENE_UUID
 hue-cli agent motion-zones disable MOTION_AREA_CONFIGURATION_UUID
@@ -246,13 +263,21 @@ press the bridge link button. Resource lists are arrays sorted by resource ID
 state. Room/zone `get` adds a `grouped_light` object when that service exists;
 containers without one are returned without fabricated state. Writes return
 `{"accepted":true,"id":"...","type":"light"}` with the relevant resource type.
+With two or more ID arguments, `get` returns an array of resource objects and
+`set` an array of write results, both in argument order with repeated IDs
+included once. Every ID must exist before anything is read in detail or written.
+A write result that was not accepted has `"accepted":false` and an `error`
+string; targets after a failed write are reported with
+`"error":"not attempted after an earlier failure"`, and the command exits 1.
+A single ID keeps the single-object shapes.
 This acknowledges bridge acceptance, **not** physical state convergence; read
 state afterward when necessary. Bridge listing and pairing output omit
 credentials and pins. Root commands with `--json` produce the same shapes.
 
 Successful data goes only to stdout. Pairing guidance, event connection status
 and actionable errors go to stderr. Failures exit 1, including Hue errors inside
-HTTP 200 responses. Finite commands do not print success output on failure;
+HTTP 200 responses. Finite commands do not print success output on failure, except that a
+multi-target `set` reports the targets accepted before a failed write;
 an event stream may have emitted complete records before a later failure.
 Help, shell scripts and `skill` output remain text.
 Ordinary requests have a 10-second timeout and are not automatically retried;

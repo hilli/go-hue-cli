@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,18 +103,32 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 		}
 		return cmd
 	}
+	// Lights, rooms, zones and groups take several targets for get and set.
+	multi := (action == "get" || action == "set") && spec.kind != hue.KindScene && spec.kind != hue.KindMotionArea
 	cmd.Use += " " + arg
 	cmd.Args = cobra.ExactArgs(1)
-	cmd.ValidArgsFunction = a.completeResources(spec.kind, agent)
+	if multi {
+		cmd.Use += "..."
+		cmd.Args = cobra.MinimumNArgs(1)
+		cmd.Long = "Accepts one or more targets. Every target is resolved before anything is read or changed."
+		if action == "set" {
+			cmd.Long += "\nChanges are then sent one target at a time; a failure stops the remaining targets\nand exits non-zero after reporting which targets were accepted."
+		}
+	}
+	cmd.ValidArgsFunction = a.completeResources(spec.kind, agent, multi)
 	if action == "set" {
-		cmd.Flags().String("on", "", "Set on/off: true or false (explicit value required)")
+		cmd.Flags().String("on", "", "Switch on or off: true or false (explicit value required)")
+		cmd.Flags().Bool("off", false, "Switch off; the same as --on false")
 		cmd.Flags().String("brightness", "", "Set brightness from 0 to 100; does not implicitly turn on")
 		_ = cmd.RegisterFlagCompletionFunc("on", cobra.FixedCompletions([]string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp))
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		ref := args[0]
-		if agent && !hue.ValidID(ref) {
-			return errors.New("provide an exact Hue v2 resource UUID; list resources to find IDs")
+		if agent {
+			for _, ref := range args {
+				if !hue.ValidID(ref) {
+					return errors.New("provide exact Hue v2 resource UUIDs; list resources to find IDs")
+				}
+			}
 		}
 		var state hue.State
 		if action == "set" {
@@ -128,58 +143,178 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 		}
 		defer c.Close()
 		ctx := cmd.Context()
-		var id string
-		var named hue.Named
-		if agent || a.json {
-			id, err = c.Resolve(ctx, spec.kind, ref)
-		} else {
-			named, err = c.ResolveNamed(ctx, spec.kind, ref)
-			id = named.ID
-		}
-		if err != nil {
+		human := !agent && !a.json
+		var targets []hue.Named
+		if !human && len(args) == 1 && hue.ValidID(args[0]) {
+			targets = []hue.Named{{ID: strings.ToLower(args[0])}} // the bridge reports unknown IDs
+		} else if targets, err = c.ResolveAll(ctx, spec.kind, args, !agent); err != nil {
 			return err
 		}
+		run := targetRun{a: a, c: c, kind: spec.kind, agent: agent, human: human, many: len(args) > 1}
 		switch action {
 		case "get":
-			item, err := c.Get(ctx, spec.kind, id)
-			if err != nil {
-				return err
-			}
-			if !agent && !a.json {
-				named.Resource = item
-				return humanResources(a.out, spec.kind, []hue.Named{named}, true)
-			}
-			return a.emit(item, agent)
+			return run.get(ctx, targets)
 		case "set":
-			err = c.SetState(ctx, spec.kind, id, state)
-		case "activate":
-			err = c.ActivateScene(ctx, id)
-		default:
-			err = c.SetMotionArea(ctx, id, action == "enable")
+			return run.set(ctx, targets, state)
+		}
+		target := targets[0]
+		if action == "activate" {
+			err = c.ActivateScene(ctx, target.ID)
+		} else {
+			err = c.SetMotionArea(ctx, target.ID, action == "enable")
 		}
 		if err != nil {
 			return err
 		}
-		if !agent && !a.json {
-			return humanConfirmation(a.out, named, action, state)
+		if human {
+			return humanConfirmation(a.out, target, action, state)
 		}
-		return a.emit(map[string]any{"id": id, "type": spec.kind, "accepted": true}, agent)
+		return a.emit(writeResult{Accepted: true, ID: target.ID, Type: spec.kind}, agent)
 	}
 	return cmd
 }
 
+// writeResult is the JSON result of one write. Several targets produce an
+// array in argument order; Error is set when a target was not accepted.
+type writeResult struct {
+	Accepted bool   `json:"accepted"`
+	Error    string `json:"error,omitempty"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+}
+
+type targetRun struct {
+	a                  *app
+	c                  *hue.Client
+	kind               string
+	agent, human, many bool
+}
+
+func (r targetRun) label(n hue.Named) string {
+	if r.human {
+		return humanTarget(n)
+	}
+	return n.ID
+}
+
+func (r targetRun) labels(targets []hue.Named) string {
+	var labels []string
+	for _, t := range targets {
+		labels = append(labels, r.label(t))
+	}
+	return strings.Join(labels, ", ")
+}
+
+// get reads every target before printing. One argument keeps the single
+// object shape; several print an array or separate human summaries.
+func (r targetRun) get(ctx context.Context, targets []hue.Named) error {
+	resources := make([]hue.Resource, len(targets))
+	for i, target := range targets {
+		item, err := r.c.Get(ctx, r.kind, target.ID)
+		if err != nil {
+			if r.many {
+				return fmt.Errorf("%s: %w", r.label(target), err)
+			}
+			return err
+		}
+		resources[i] = item
+	}
+	if r.human {
+		for i, target := range targets {
+			if i > 0 {
+				if _, err := fmt.Fprintln(r.a.out); err != nil {
+					return err
+				}
+			}
+			target.Resource = resources[i]
+			if err := humanResources(r.a.out, r.kind, []hue.Named{target}, true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !r.many {
+		return r.a.emit(resources[0], r.agent)
+	}
+	return r.a.emit(resources, r.agent)
+}
+
+// set prepares every update, including room and zone service lookups, before
+// the first write. Writes are sequential and stop at the first failure.
+func (r targetRun) set(ctx context.Context, targets []hue.Named, state hue.State) error {
+	updates := make([]hue.StateUpdate, len(targets))
+	for i, target := range targets {
+		var err error
+		if updates[i], err = r.c.PrepareState(ctx, r.kind, target.ID, state); err != nil {
+			if r.many {
+				return fmt.Errorf("%s: %w; nothing was changed", r.label(target), err)
+			}
+			return err
+		}
+	}
+	results := make([]writeResult, len(targets))
+	var failure error
+	for i, target := range targets {
+		results[i] = writeResult{ID: target.ID, Type: r.kind}
+		if err := r.c.ApplyState(ctx, updates[i]); err != nil {
+			results[i].Error = err.Error()
+			failure = err
+			if r.many {
+				failure = fmt.Errorf("%s: %w", r.label(target), err)
+				if rest := targets[i+1:]; len(rest) != 0 {
+					failure = fmt.Errorf("%w; not attempted: %s", failure, r.labels(rest))
+				}
+				for j := i + 1; j < len(targets); j++ {
+					results[j] = writeResult{Error: "not attempted after an earlier failure", ID: targets[j].ID, Type: r.kind}
+				}
+			}
+			break
+		}
+		results[i].Accepted = true
+		if r.human {
+			if err := humanConfirmation(r.a.out, target, "set", state); err != nil {
+				return err
+			}
+		}
+	}
+	if r.human {
+		return failure
+	}
+	if !r.many {
+		if failure != nil {
+			return failure
+		}
+		return r.a.emit(results[0], r.agent)
+	}
+	if err := r.a.emit(results, r.agent); err != nil {
+		return err
+	}
+	return failure
+}
+
 func parseState(cmd *cobra.Command) (hue.State, error) {
 	var state hue.State
-	if cmd.Flags().Changed("on") {
-		value, _ := cmd.Flags().GetString("on")
+	flags := cmd.Flags()
+	if flags.Changed("on") && flags.Changed("off") {
+		return state, errors.New("use either --on or --off, not both")
+	}
+	if flags.Changed("on") {
+		value, _ := flags.GetString("on")
 		if value != "true" && value != "false" {
 			return state, errors.New("--on must be exactly true or false")
 		}
 		on := value == "true"
 		state.On = &on
 	}
-	if cmd.Flags().Changed("brightness") {
-		value, _ := cmd.Flags().GetString("brightness")
+	if flags.Changed("off") {
+		if off, _ := flags.GetBool("off"); !off {
+			return state, errors.New("--off takes no value; use --on true to switch on")
+		}
+		on := false
+		state.On = &on
+	}
+	if flags.Changed("brightness") {
+		value, _ := flags.GetString("brightness")
 		n, err := strconv.ParseFloat(value, 64)
 		if err != nil {
 			return state, errors.New("--brightness must be a finite number from 0 to 100")
@@ -189,10 +324,11 @@ func parseState(cmd *cobra.Command) (hue.State, error) {
 	return state, state.Validate()
 }
 
-// completeResources suggests named human targets or stable agent IDs. It only reads.
-func (a *app) completeResources(kind string, agent bool) cobra.CompletionFunc {
+// completeResources suggests named human targets or stable agent IDs, leaving
+// out targets already given. It only reads.
+func (a *app) completeResources(kind string, agent, multi bool) cobra.CompletionFunc {
 	return func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
-		if len(args) > 0 {
+		if len(args) > 0 && !multi {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		c, err := a.client()
@@ -206,7 +342,21 @@ func (a *app) completeResources(kind string, agent bool) cobra.CompletionFunc {
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveError
 		}
-		return completionCandidates(items, prefix, !agent), cobra.ShellCompDirectiveNoFileComp
+		given := map[string]bool{}
+		for _, arg := range args {
+			if hue.ValidID(arg) {
+				given[strings.ToLower(arg)] = true
+			} else if matches := hue.Match(items, arg); len(matches) == 1 {
+				given[matches[0].ID] = true
+			}
+		}
+		var rest []hue.Named
+		for _, item := range items {
+			if !given[item.ID] {
+				rest = append(rest, item)
+			}
+		}
+		return completionCandidates(rest, prefix, !agent), cobra.ShellCompDirectiveNoFileComp
 	}
 }
 
