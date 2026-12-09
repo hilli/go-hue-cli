@@ -75,6 +75,17 @@ func call(t *testing.T, args ...string) (string, string, error) {
 	return out.String(), stderr.String(), err
 }
 
+func TestVersionIncludesReleaseMetadataWithoutBridge(t *testing.T) {
+	testHome(t)
+	version, commit, date := Version, Commit, BuildDate
+	t.Cleanup(func() { Version, Commit, BuildDate = version, commit, date })
+	Version, Commit, BuildDate = "1.2.3", "abc123", "2026-12-09T15:00:00Z"
+	out, stderr, err := call(t, "--version")
+	if err != nil || stderr != "" || out != "hue-cli version 1.2.3 (commit abc123, built 2026-12-09T15:00:00Z)\n" {
+		t.Fatalf("version metadata: %q, %q, %v", out, stderr, err)
+	}
+}
+
 func respond(t *testing.T, w http.ResponseWriter, value any) {
 	t.Helper()
 	if err := json.NewEncoder(w).Encode(value); err != nil {

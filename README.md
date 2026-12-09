@@ -7,13 +7,48 @@ always JSON.
 
 ## Install and pair
 
-Requires Go 1.27 or newer and a Hue bridge supporting API v2.
+Requires a Hue bridge supporting API v2. Release binaries do not require Go.
+After the first release is published, install through Homebrew on macOS or
+Scoop on Windows:
+
+```sh
+brew install --cask hilli/tap/hue-cli
+```
+
+```powershell
+scoop bucket add hilli https://github.com/hilli/scoop-bucket
+scoop install hilli/hue-cli
+```
+
+[GitHub Releases](https://github.com/hilli/go-hue-cli/releases) will also provide:
+
+| Platform | Architectures | Downloads |
+| --- | --- | --- |
+| macOS | Intel, Apple Silicon | `.tar.gz` |
+| Windows | x86-64, ARM64 | `.zip` |
+| Linux | x86-64, ARM64 | `.tar.gz`, `.deb`, `.rpm`, `.apk`, Arch Linux packages |
+
+Archives include the binary, license, README and Bash/Zsh/Fish/PowerShell
+completion scripts. Linux packages install Bash, Zsh and Fish completions;
+Homebrew registers them for supported shells. Scoop includes the scripts but
+does not edit your PowerShell profile; see [Shell completion](#shell-completion).
+Release downloads include `checksums.txt`. The macOS binaries are not signed or
+notarized; the Homebrew cask removes quarantine from its installed `hue-cli`
+binary, matching the reference package setup.
+
+To install from source, use Go 1.27 or newer:
 
 ```sh
 go install github.com/hilli/go-hue-cli/cmd/hue-cli@latest
 # Or build this checkout:
 make build
 
+hue-cli --version
+```
+
+Then discover and pair:
+
+```sh
 hue-cli discover
 # Press the physical bridge link button, then:
 hue-cli pair --address 192.168.1.100
@@ -260,3 +295,43 @@ Python 3 (standard library only) and the corresponding shell; Bash additionally
 needs `bash-completion`. Set `HUE_BASH_COMPLETION=/path/to/bash_completion` for a
 nonstandard installation. Missing optional shell dependencies are reported as
 skipped tests.
+
+## Releases
+
+The tag workflow uses GoReleaser v2 to build six `CGO_ENABLED=0` targets and
+publish archives, checksums and Linux packages. It opens a cask-update PR in
+`hilli/homebrew-tap` and updates `hilli/scoop-bucket`. Homebrew availability
+therefore waits for that PR to be merged. Release binaries embed the version,
+commit and build date shown by `hue-cli --version`; development builds report
+`dev` and `unknown` metadata.
+
+Before creating a `vX.Y.Z` tag, move the appropriate entries from
+`CHANGELOG.md`'s `[Unreleased]` section into `## [X.Y.Z] - YYYY-MM-DD`.
+The workflow rejects missing or empty version sections, uses that section as
+the release notes and verifies it in the published release. Manual workflow
+runs must also target a version tag, not a branch.
+
+Configure these repository secrets:
+
+| Secret | Purpose |
+| --- | --- |
+| `PACKAGES_TOKEN` | Token with Contents read/write access to `hilli/homebrew-tap` and `hilli/scoop-bucket`, and Pull requests read/write access to the tap. |
+| `MASTODON_CLIENT_ID` | Optional Mastodon app client key. |
+| `MASTODON_CLIENT_SECRET` | Optional Mastodon app client secret. |
+| `MASTODON_ACCESS_TOKEN` | Optional Mastodon app token with `write:statuses` permission on `mastodon.social`. |
+
+Configure all three Mastodon secrets or none; announcements are disabled when
+they are absent. The workflow's automatic `GITHUB_TOKEN` publishes this
+repository's release, so it needs no separately configured release token.
+
+Validate packaging locally without publishing or modifying package-manager
+repositories:
+
+```sh
+goreleaser check
+goreleaser release --snapshot --clean
+```
+
+Generated artifacts go into ignored `dist/`; the `make completions` pre-hook
+writes ignored `completions/`. Snapshot mode skips publishing and announcements
+and requires no release credentials.
