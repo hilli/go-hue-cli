@@ -1,4 +1,4 @@
-package main
+package hue
 
 import (
 	"bytes"
@@ -20,13 +20,15 @@ import (
 
 var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-type client struct {
+// Client talks to one paired bridge over certificate-pinned HTTPS.
+type Client struct {
 	base string
 	key  string
 	http *http.Client
 }
 
-func validAddress(address string) bool {
+// ValidAddress reports whether address is a literal IP, optionally with a port.
+func ValidAddress(address string) bool {
 	if net.ParseIP(address) != nil {
 		return true
 	}
@@ -35,7 +37,10 @@ func validAddress(address string) bool {
 	return err == nil && net.ParseIP(host) != nil && portErr == nil && n > 0 && n <= 65535
 }
 
-func newClient(b bridge, observed *string) *client {
+// NewClient returns a client that requires the bridge's pinned certificate.
+func NewClient(b Bridge) *Client { return newClient(b, nil) }
+
+func newClient(b Bridge, observed *string) *Client {
 	address := b.Address
 	if net.ParseIP(address) != nil && strings.Contains(address, ":") {
 		address = "[" + address + "]"
@@ -68,7 +73,7 @@ func newClient(b bridge, observed *string) *client {
 			},
 		},
 	}
-	return &client{
+	return &Client{
 		base: "https://" + address, key: b.Key,
 		http: &http.Client{
 			Timeout: 10 * time.Second, Transport: transport,
@@ -79,9 +84,10 @@ func newClient(b bridge, observed *string) *client {
 	}
 }
 
-func (c *client) close() { c.http.CloseIdleConnections() }
+// Close releases idle connections.
+func (c *Client) Close() { c.http.CloseIdleConnections() }
 
-func (c *client) request(ctx context.Context, method, path string, body any, dst any) error {
+func (c *Client) request(ctx context.Context, method, path string, body any, dst any) error {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -128,22 +134,36 @@ func (c *client) request(ctx context.Context, method, path string, body any, dst
 	return nil
 }
 
-type resource map[string]json.RawMessage
+// Resource is a Hue API v2 resource with its fields preserved as returned.
+type Resource map[string]json.RawMessage
 
-func (r resource) text(key string) string {
+// Text returns a top-level string field, or "".
+func (r Resource) Text(key string) string {
 	var value string
 	_ = json.Unmarshal(r[key], &value)
 	return value
 }
 
-func (c *client) resources(ctx context.Context, method, kind, id string, body any) ([]resource, error) {
+// Name returns metadata.name, or the top-level name used by
+// motion_area_configuration resources.
+func (r Resource) Name() string {
+	var metadata struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(r["metadata"], &metadata) == nil && metadata.Name != "" {
+		return metadata.Name
+	}
+	return r.Text("name")
+}
+
+func (c *Client) resources(ctx context.Context, method, kind, id string, body any) ([]Resource, error) {
 	path := "/clip/v2/resource/" + kind
 	if id != "" {
 		path += "/" + id
 	}
 	var response struct {
 		Errors []json.RawMessage `json:"errors"`
-		Data   []resource        `json:"data"`
+		Data   []Resource        `json:"data"`
 	}
 	if err := c.request(ctx, method, path, body, &response); err != nil {
 		return nil, err
@@ -155,9 +175,9 @@ func (c *client) resources(ctx context.Context, method, kind, id string, body an
 	if response.Data == nil || response.Errors == nil {
 		return nil, errors.New("bridge response is missing its data or errors array")
 	}
-	if method == "GET" {
+	if method == http.MethodGet {
 		for _, item := range response.Data {
-			if !resourceIDPattern.MatchString(item.text("id")) || item.text("type") != kind {
+			if !ValidID(item.Text("id")) || item.Text("type") != kind {
 				return nil, errors.New("bridge returned an invalid resource ID or type")
 			}
 		}

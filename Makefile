@@ -1,10 +1,10 @@
 .PHONY: build lint test
 
 build:
-	go build -o hue-cli .
+	go build -o hue-cli ./cmd/hue-cli
 
 lint:
-	@test -z "$$(gofmt -l *.go)" || (echo "Run gofmt -w *.go"; exit 1)
+	@test -z "$$(gofmt -l .)" || (echo "Run gofmt -w ."; exit 1)
 	go vet ./...
 
 test:

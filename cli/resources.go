@@ -1,0 +1,195 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hilli/go-hue-cli/hue"
+	"github.com/spf13/cobra"
+)
+
+type resourceSpec struct{ name, kind string }
+
+var resourceSpecs = []resourceSpec{
+	{"lights", hue.KindLight}, {"rooms", hue.KindRoom}, {"zones", hue.KindZone},
+	{"groups", hue.KindGroupedLight}, {"scenes", hue.KindScene}, {"motion-zones", hue.KindMotionArea},
+}
+
+// resourceCommands builds the resource trees. Human commands accept names or
+// IDs; agent commands accept exact IDs only and always print JSON.
+func (a *app) resourceCommands(agent bool) []*cobra.Command {
+	var commands []*cobra.Command
+	for _, spec := range resourceSpecs {
+		parent := &cobra.Command{
+			Use: spec.name, Short: "Manage " + spec.name, Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		}
+		switch spec.kind {
+		case hue.KindMotionArea:
+			parent.Long = "List, inspect, enable or disable existing Hue motion_area_configuration resources.\nRequires bridge/firmware support and zones already created in the Hue app.\nThis does not toggle individual motion sensors or create local automation."
+		case hue.KindGroupedLight:
+			parent.Long = "Hue grouped_light services have no names; address them by ID, or use rooms/zones by name."
+		case hue.KindScene:
+			if !agent {
+				parent.Long = "Scenes are named per room or zone; use ROOM/SCENE when a scene name is ambiguous."
+			}
+		}
+		arg := "NAME|ID"
+		if agent || spec.kind == hue.KindGroupedLight {
+			arg = "ID"
+		}
+		actions := []string{"list", "get"}
+		switch spec.kind {
+		case hue.KindScene:
+			actions = append(actions, "activate")
+		case hue.KindMotionArea:
+			actions = append(actions, "enable", "disable")
+		default:
+			actions = append(actions, "set")
+		}
+		for _, action := range actions {
+			parent.AddCommand(a.actionCommand(spec, action, arg, agent))
+		}
+		commands = append(commands, parent)
+	}
+	return commands
+}
+
+func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *cobra.Command {
+	cmd := &cobra.Command{Use: action, Short: strings.ToUpper(action[:1]) + action[1:] + " " + spec.name, Args: cobra.NoArgs}
+	if action == "list" {
+		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			items, err := c.List(cmd.Context(), spec.kind)
+			if err != nil {
+				return err
+			}
+			return a.emit(items, agent)
+		}
+		return cmd
+	}
+	cmd.Use += " " + arg
+	cmd.Args = cobra.ExactArgs(1)
+	cmd.ValidArgsFunction = a.completeResources(spec.kind, agent)
+	if action == "set" {
+		cmd.Flags().String("on", "", "Set on/off: true or false (explicit value required)")
+		cmd.Flags().String("brightness", "", "Set brightness from 0 to 100; does not implicitly turn on")
+		_ = cmd.RegisterFlagCompletionFunc("on", cobra.FixedCompletions([]string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp))
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		ref := args[0]
+		if agent && !hue.ValidID(ref) {
+			return errors.New("provide an exact Hue v2 resource UUID; list resources to find IDs")
+		}
+		var state hue.State
+		if action == "set" {
+			var err error
+			if state, err = parseState(cmd); err != nil {
+				return err
+			}
+		}
+		c, err := a.client()
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		ctx := cmd.Context()
+		id, err := c.Resolve(ctx, spec.kind, ref)
+		if err != nil {
+			return err
+		}
+		switch action {
+		case "get":
+			item, err := c.Get(ctx, spec.kind, id)
+			if err != nil {
+				return err
+			}
+			return a.emit(item, agent)
+		case "set":
+			err = c.SetState(ctx, spec.kind, id, state)
+		case "activate":
+			err = c.ActivateScene(ctx, id)
+		default:
+			err = c.SetMotionArea(ctx, id, action == "enable")
+		}
+		if err != nil {
+			return err
+		}
+		return a.emit(map[string]any{"id": id, "type": spec.kind, "accepted": true}, agent)
+	}
+	return cmd
+}
+
+func parseState(cmd *cobra.Command) (hue.State, error) {
+	var state hue.State
+	if cmd.Flags().Changed("on") {
+		value, _ := cmd.Flags().GetString("on")
+		if value != "true" && value != "false" {
+			return state, errors.New("--on must be exactly true or false")
+		}
+		on := value == "true"
+		state.On = &on
+	}
+	if cmd.Flags().Changed("brightness") {
+		value, _ := cmd.Flags().GetString("brightness")
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return state, errors.New("--brightness must be a finite number from 0 to 100")
+		}
+		state.Brightness = &n
+	}
+	return state, state.Validate()
+}
+
+// completeResources suggests unique names (with IDs as descriptions) for human
+// commands and IDs (with names as descriptions) for agent commands. It only reads.
+func (a *app) completeResources(kind string, agent bool) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
+		if len(args) > 0 {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		c, err := a.client()
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveError
+		}
+		defer c.Close()
+		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+		defer cancel()
+		items, err := c.Named(ctx, kind)
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveError
+		}
+		return completionCandidates(items, prefix, !agent), cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
+func completionCandidates(items []hue.Named, prefix string, names bool) []string {
+	lower := strings.ToLower(prefix)
+	var values []string
+	for _, item := range items {
+		if names && item.Label != "" && strings.HasPrefix(strings.ToLower(item.Label), lower) {
+			values = append(values, item.Label+"\t"+item.ID)
+		}
+		if (!names || prefix != "" || item.Label == "") && strings.HasPrefix(item.ID, prefix) {
+			description := item.Qualified
+			if description == "" {
+				description = item.Name
+			}
+			if description = hue.Printable(description); description != "" {
+				values = append(values, item.ID+"\t"+description)
+			} else {
+				values = append(values, item.ID)
+			}
+		}
+	}
+	sort.Strings(values)
+	return values
+}

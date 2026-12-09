@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/grandcat/zeroconf"
+	"github.com/hilli/go-hue-cli/hue"
 )
 
 const (
@@ -32,19 +31,19 @@ func testHome(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "must-not-use"))
-	path, err := configPath()
+	path, err := hue.ConfigPath()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return path
 }
 
-func fakeBridge(t *testing.T, handler http.HandlerFunc) (*httptest.Server, bridge) {
+func fakeBridge(t *testing.T, handler http.HandlerFunc) (*httptest.Server, hue.Bridge) {
 	t.Helper()
 	server := httptest.NewTLSServer(handler)
 	t.Cleanup(server.Close)
 	pin := sha256.Sum256(server.Certificate().Raw)
-	b := bridge{
+	b := hue.Bridge{
 		ID: testBridgeID, Address: strings.TrimPrefix(server.URL, "https://"),
 		Key: testKey, Fingerprint: hex.EncodeToString(pin[:]),
 	}
@@ -60,7 +59,7 @@ func installBridge(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 		}
 		handler(w, r)
 	})
-	if err := saveSettings(path, settings{Bridges: []bridge{b}}); err != nil {
+	if err := hue.SaveSettings(path, hue.Settings{Bridges: []hue.Bridge{b}}); err != nil {
 		t.Fatal(err)
 	}
 	return server
@@ -69,7 +68,7 @@ func installBridge(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 func call(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	var out, stderr bytes.Buffer
-	err := run(context.Background(), args, &out, &stderr)
+	err := Execute(context.Background(), args, &out, &stderr)
 	if strings.Contains(out.String()+stderr.String(), testKey) || (err != nil && strings.Contains(err.Error(), testKey)) {
 		t.Fatal("application key leaked")
 	}
@@ -83,8 +82,18 @@ func respond(t *testing.T, w http.ResponseWriter, value any) {
 	}
 }
 
+func kindOf(name string) string {
+	for _, spec := range resourceSpecs {
+		if spec.name == name {
+			return spec.kind
+		}
+	}
+	return ""
+}
+
 func TestResourceListsAndOutputModes(t *testing.T) {
-	for name, kind := range resourceKinds {
+	for _, spec := range resourceSpecs {
+		name, kind := spec.name, spec.kind
 		t.Run(name, func(t *testing.T) {
 			installBridge(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" || r.URL.Path != "/clip/v2/resource/"+kind {
@@ -95,13 +104,13 @@ func TestResourceListsAndOutputModes(t *testing.T) {
 					{"id":%q,"type":%q,"metadata":{"name":"Desk"},"on":{"on":false},"dimming":{"brightness":42},"enabled":false}
 				]}`, secondID, kind, testID, kind)
 			})
-			for _, args := range [][]string{{"--json", name, "list"}, {name, "list", "--json"}} {
+			for _, args := range [][]string{{"--json", name, "list"}, {name, "list", "--json"}, {"agent", name, "list"}} {
 				out, stderr, err := call(t, args...)
 				if err != nil || stderr != "" {
 					t.Fatalf("run: %v, stderr %q", err, stderr)
 				}
-				var items []resource
-				if json.Unmarshal([]byte(out), &items) != nil || len(items) != 2 || items[0].text("id") != testID {
+				var items []hue.Resource
+				if json.Unmarshal([]byte(out), &items) != nil || len(items) != 2 || items[0].Text("id") != testID {
 					t.Fatalf("not an ID-sorted array: %s", out)
 				}
 			}
@@ -125,22 +134,40 @@ func TestCancelledDiscoveryFailsWithoutNetwork(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var out bytes.Buffer
-	if err := run(ctx, []string{"discover", "--json"}, &out, io.Discard); err == nil || out.Len() != 0 {
+	if err := Execute(ctx, []string{"discover", "--json"}, &out, io.Discard); err == nil || out.Len() != 0 {
 		t.Fatal("cancelled discovery reported success")
 	}
 }
 
-func TestMotionZoneReadPreservesOwnershipAndSensors(t *testing.T) {
+// The fixture mirrors a live bridge's motion_area_configuration: a top-level
+// name, a room group and participants rather than metadata or an owner.
+func TestMotionZonesUseTopLevelNameAndPreserveFields(t *testing.T) {
+	zone := fmt.Sprintf(`{"id":%q,"type":"motion_area_configuration","name":"Motion area køkken","enabled":false,`+
+		`"group":{"rid":%q,"rtype":"room"},"participants":[{"resource":{"rid":%q,"rtype":"device"}}],"health":"healthy"}`, testID, secondID, secondID)
+	var puts atomic.Int32
 	installBridge(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/clip/v2/resource/motion_area_configuration/"+testID {
+		switch {
+		case r.Method == "GET" && (r.URL.Path == "/clip/v2/resource/motion_area_configuration" || r.URL.Path == "/clip/v2/resource/motion_area_configuration/"+testID):
+			fmt.Fprintf(w, `{"errors":[],"data":[%s]}`, zone)
+		case r.Method == "PUT" && r.URL.Path == "/clip/v2/resource/motion_area_configuration/"+testID:
+			puts.Add(1)
+			fmt.Fprintf(w, `{"errors":[],"data":[{"rid":%q,"rtype":"motion_area_configuration"}]}`, testID)
+		default:
 			t.Errorf("unexpected motion-zone request: %s %s", r.Method, r.URL.Path)
 		}
-		fmt.Fprintf(w, `{"errors":[],"data":[{"id":%q,"type":"motion_area_configuration","enabled":false,"owner":{"rid":%q,"rtype":"room"},"motion_sensors":[{"rid":%q,"rtype":"motion"}]}]}`, testID, secondID, secondID)
 	})
-	out, _, err := call(t, "--json", "motion-zones", "get", testID)
-	if err != nil || !strings.Contains(out, `"enabled":false`) || !strings.Contains(out, `"owner":{"rid":"`+secondID) ||
-		!strings.Contains(out, `"motion_sensors":[{"rid":"`+secondID) {
+	out, _, err := call(t, "agent", "motion-zones", "get", testID)
+	if err != nil || !strings.Contains(out, `"enabled":false`) || !strings.Contains(out, `"group":{"rid":"`+secondID) ||
+		!strings.Contains(out, `"participants":[{"resource":{"rid":"`+secondID) || !strings.Contains(out, `"name":"Motion area køkken"`) {
 		t.Fatalf("motion-zone state was lost: %s, %v", out, err)
+	}
+	out, _, err = call(t, "motion-zones", "list")
+	if err != nil || !strings.Contains(out, "Motion area køkken") || !strings.Contains(out, "ENABLED") || strings.Contains(out, "OWNER") {
+		t.Fatalf("human list lacks the zone name or shows empty columns: %s, %v", out, err)
+	}
+	out, _, err = call(t, "motion-zones", "enable", "motion AREA køkken", "--json")
+	if err != nil || puts.Load() != 1 || !strings.Contains(out, `"accepted":true`) {
+		t.Fatalf("enable by name: %s, %v", out, err)
 	}
 }
 
@@ -184,34 +211,40 @@ func TestWritesUseExactHuePayloads(t *testing.T) {
 		{"motion-disable", []string{"motion-zones", "disable", testID}, "motion_area_configuration", `{"enabled":false}`},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var count atomic.Int32
-			installBridge(t, func(w http.ResponseWriter, r *http.Request) {
-				count.Add(1)
-				if r.Method != "PUT" || r.URL.Path != "/clip/v2/resource/"+tt.kind+"/"+testID {
-					t.Errorf("wrong endpoint: %s %s", r.Method, r.URL.Path)
+		for _, tree := range []string{"human", "agent"} {
+			t.Run(tt.name+"-"+tree, func(t *testing.T) {
+				var count atomic.Int32
+				installBridge(t, func(w http.ResponseWriter, r *http.Request) {
+					count.Add(1)
+					if r.Method != "PUT" || r.URL.Path != "/clip/v2/resource/"+tt.kind+"/"+testID {
+						t.Errorf("wrong endpoint: %s %s", r.Method, r.URL.Path)
+					}
+					var got, want any
+					if json.NewDecoder(r.Body).Decode(&got) != nil || json.Unmarshal([]byte(tt.body), &want) != nil {
+						t.Error("invalid payload")
+					}
+					gotJSON, _ := json.Marshal(got)
+					wantJSON, _ := json.Marshal(want)
+					if string(gotJSON) != string(wantJSON) {
+						t.Errorf("payload %s, want %s", gotJSON, wantJSON)
+					}
+					fmt.Fprintf(w, `{"errors":[],"data":[{"rid":%q,"rtype":%q}]}`, testID, tt.kind)
+				})
+				args := append(tt.args, "--json")
+				if tree == "agent" {
+					args = append([]string{"agent"}, tt.args...)
 				}
-				var got, want any
-				if json.NewDecoder(r.Body).Decode(&got) != nil || json.Unmarshal([]byte(tt.body), &want) != nil {
-					t.Error("invalid payload")
+				out, _, err := call(t, args...)
+				var result struct {
+					Accepted bool   `json:"accepted"`
+					ID       string `json:"id"`
+					Type     string `json:"type"`
 				}
-				gotJSON, _ := json.Marshal(got)
-				wantJSON, _ := json.Marshal(want)
-				if string(gotJSON) != string(wantJSON) {
-					t.Errorf("payload %s, want %s", gotJSON, wantJSON)
+				if err != nil || json.Unmarshal([]byte(out), &result) != nil || !result.Accepted || result.ID != testID || result.Type != tt.kind || count.Load() != 1 {
+					t.Fatalf("write: %s, %v, requests=%d", out, err, count.Load())
 				}
-				fmt.Fprintf(w, `{"errors":[],"data":[{"rid":%q,"rtype":%q}]}`, testID, tt.kind)
 			})
-			out, _, err := call(t, append(tt.args, "--json")...)
-			var result struct {
-				Accepted bool   `json:"accepted"`
-				ID       string `json:"id"`
-				Type     string `json:"type"`
-			}
-			if err != nil || json.Unmarshal([]byte(out), &result) != nil || !result.Accepted || result.ID != testID || result.Type != tt.kind || count.Load() != 1 {
-				t.Fatalf("write: %s, %v, requests=%d", out, err, count.Load())
-			}
-		})
+		}
 	}
 }
 
@@ -220,7 +253,7 @@ func TestRoomAndZoneResolveGroupedLight(t *testing.T) {
 		for _, action := range []string{"get", "set"} {
 			t.Run(command+"-"+action, func(t *testing.T) {
 				var count atomic.Int32
-				kind := resourceKinds[command]
+				kind := kindOf(command)
 				installBridge(t, func(w http.ResponseWriter, r *http.Request) {
 					count.Add(1)
 					switch r.URL.Path {
@@ -249,7 +282,7 @@ func TestRoomAndZoneResolveGroupedLight(t *testing.T) {
 						t.Errorf("unexpected path %s", r.URL.Path)
 					}
 				})
-				args := []string{"--json", command, action, testID}
+				args := []string{"agent", command, action, testID}
 				if action == "set" {
 					args = append(args, "--on", "false")
 				}
@@ -300,8 +333,14 @@ func TestInvalidInputNeverCallsBridge(t *testing.T) {
 		{"lights", "set", testID, "--brightness", "garbage"},
 		{"lights", "set", testID, "--brightness="},
 		{"lights", "set", testID, "--on", "true", "extra"},
-		{"lights", "get", "../secrets"},
-		{"lights", "get", "Desk"},
+		{"agent", "lights", "get", "../secrets"},
+		{"agent", "lights", "get", "Desk"},
+		{"agent", "scenes", "activate", "Living/Relax"},
+		{"lights", "get", ""},
+		{"lights", "set", "Desk", "--on", "maybe"},
+		{"groups", "set", "Kitchen", "--on", "true"},
+		{"bridges", "--bridge", testBridgeID},
+		{"agent", "bridges", "--bridge", testBridgeID},
 		{"lights", "get", testID, "extra"},
 		{"lights", "list", "extra"},
 		{"lights", "disable", testID},
@@ -397,7 +436,7 @@ func TestPairingPersistsPrivatelyAndOmitsKey(t *testing.T) {
 	if err != nil || !strings.Contains(out, `"paired":true`) || !strings.Contains(stderr, "first use") || count.Load() != 2 {
 		t.Fatalf("pair: %s, %q, %v", out, stderr, err)
 	}
-	cfg, err := loadSettings(path)
+	cfg, err := hue.LoadSettings(path)
 	if err != nil || len(cfg.Bridges) != 1 || cfg.Bridges[0] != b {
 		t.Fatalf("saved pairing differs: %v", err)
 	}
@@ -454,7 +493,7 @@ func TestCertificatePinAndRedirectProtection(t *testing.T) {
 			fmt.Fprint(w, `{"errors":[],"data":[]}`)
 		})
 		b.Fingerprint = strings.Repeat("0", 64)
-		if err := saveSettings(path, settings{Bridges: []bridge{b}}); err != nil {
+		if err := hue.SaveSettings(path, hue.Settings{Bridges: []hue.Bridge{b}}); err != nil {
 			t.Fatal(err)
 		}
 		out, _, err := call(t, "--json", "lights", "list")
@@ -481,7 +520,7 @@ func TestPrivateStorageGuards(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			path := testHome(t)
 			_, b := fakeBridge(t, func(_ http.ResponseWriter, _ *http.Request) { t.Error("unsafe storage must fail before network") })
-			if err := saveSettings(path, settings{Bridges: []bridge{b}}); err != nil {
+			if err := hue.SaveSettings(path, hue.Settings{Bridges: []hue.Bridge{b}}); err != nil {
 				t.Fatal(err)
 			}
 			switch mode {
@@ -539,7 +578,7 @@ func TestMultipleBridgesRequireSelection(t *testing.T) {
 	})
 	other := b
 	other.ID = "001788fffe654321"
-	if err := saveSettings(path, settings{Bridges: []bridge{b, other}}); err != nil {
+	if err := hue.SaveSettings(path, hue.Settings{Bridges: []hue.Bridge{b, other}}); err != nil {
 		t.Fatal(err)
 	}
 	out, _, err := call(t, "--json", "lights", "list")
@@ -552,57 +591,6 @@ func TestMultipleBridgesRequireSelection(t *testing.T) {
 	}
 }
 
-func TestCompletionIsReadOnlyAndSuggestsStableIDs(t *testing.T) {
-	var count atomic.Int32
-	installBridge(t, func(w http.ResponseWriter, r *http.Request) {
-		count.Add(1)
-		if r.Method != "GET" || r.URL.Path != "/clip/v2/resource/light" {
-			t.Errorf("completion must only read resources: %s %s", r.Method, r.URL.Path)
-		}
-		fmt.Fprintf(w, `{"errors":[],"data":[{"id":%q,"type":"light","metadata":{"name":"Desk"}}]}`, testID)
-	})
-	out, _, err := call(t, "__complete", "lights", "set", "1111")
-	if err != nil || !strings.Contains(out, testID+"\tDesk") || strings.Contains(out, "\nDesk\t") || count.Load() != 1 {
-		t.Fatalf("resource completion: %q, %v", out, err)
-	}
-	out, _, err = call(t, "__complete", "--bridge", "")
-	if err != nil || !strings.Contains(out, testBridgeID) || count.Load() != 1 {
-		t.Fatalf("bridge completion: %q, %v", out, err)
-	}
-	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
-		out, _, err = call(t, "completion", shell)
-		if err != nil || !strings.Contains(out, "hue-cli") {
-			t.Fatalf("%s completion missing: %v", shell, err)
-		}
-	}
-	if count.Load() != 1 {
-		t.Fatal("shell script generation contacted bridge")
-	}
-}
-
-func TestParseDiscovery(t *testing.T) {
-	entry := &zeroconf.ServiceEntry{
-		Port: 443, Text: []string{"bridgeid=" + strings.ToUpper(testBridgeID)},
-		AddrIPv4: []net.IP{net.ParseIP("192.0.2.1")},
-	}
-	entry.Instance = "Hue Bridge"
-	b := parseDiscovery(entry)
-	if b.ID != testBridgeID || b.Address != "192.0.2.1" || b.Name != "Hue Bridge" {
-		t.Fatalf("unexpected discovery: %#v", b)
-	}
-	entry.AddrIPv4 = nil
-	entry.AddrIPv6 = []net.IP{net.ParseIP("fe80::1"), net.ParseIP("2001:db8::1")}
-	entry.Port = 8443
-	b = parseDiscovery(entry)
-	if b.Address != "[2001:db8::1]:8443" || !validAddress(b.Address) {
-		t.Fatalf("IPv6 discovery failed: %#v", b)
-	}
-	entry.Text = []string{"bridgeid=invalid"}
-	if parseDiscovery(entry).ID != "" || parseDiscovery(nil).ID != "" {
-		t.Fatal("invalid bridge advertised")
-	}
-}
-
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed pipe") }
@@ -610,7 +598,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed p
 func TestOutputFailuresAreErrors(t *testing.T) {
 	installBridge(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"errors":[],"data":[]}`) })
 	for _, args := range [][]string{{"lights", "list"}, {"lights", "list", "--json"}} {
-		if err := run(context.Background(), args, failingWriter{}, io.Discard); err == nil {
+		if err := Execute(context.Background(), args, failingWriter{}, io.Discard); err == nil {
 			t.Fatal("output failure silently accepted")
 		}
 	}

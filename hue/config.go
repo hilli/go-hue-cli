@@ -1,4 +1,4 @@
-package main
+package hue
 
 import (
 	"encoding/json"
@@ -7,22 +7,29 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 )
 
-type bridge struct {
+// Bridge holds a paired bridge's address, application key and certificate pin.
+// Never print it: Key is a bridge credential.
+type Bridge struct {
 	ID          string `json:"id"`
 	Address     string `json:"address"`
 	Key         string `json:"application_key"`
 	Fingerprint string `json:"certificate_sha256"`
 }
 
-type settings struct {
-	Bridges []bridge `json:"bridges"`
+type Settings struct {
+	Bridges []Bridge `json:"bridges"`
 }
 
 var bridgeIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-func configPath() (string, error) {
+// ValidBridgeID reports whether id is a lowercase 16-character Hue bridge ID.
+func ValidBridgeID(id string) bool { return bridgeIDPattern.MatchString(id) }
+
+// ConfigPath returns ~/.config/hue-cli/config.json, independent of XDG_CONFIG_HOME.
+func ConfigPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return "", errors.New("cannot locate user home directory")
@@ -48,8 +55,9 @@ func privatePath(path string, directory bool) error {
 	return nil
 }
 
-func loadSettings(path string) (settings, error) {
-	result := settings{Bridges: []bridge{}}
+// LoadSettings reads private settings; a missing file yields no bridges.
+func LoadSettings(path string) (Settings, error) {
+	result := Settings{Bridges: []Bridge{}}
 	if err := privatePath(filepath.Dir(path), true); err != nil {
 		if os.IsNotExist(err) {
 			return result, nil
@@ -67,20 +75,21 @@ func loadSettings(path string) (settings, error) {
 		return result, errors.New("cannot read configuration file")
 	}
 	if json.Unmarshal(data, &result) != nil {
-		return settings{}, errors.New("invalid configuration JSON; repair config.json or pair again after moving it aside")
+		return Settings{}, errors.New("invalid configuration JSON; repair config.json or pair again after moving it aside")
 	}
 	seen := map[string]bool{}
 	for _, b := range result.Bridges {
-		if !bridgeIDPattern.MatchString(b.ID) || seen[b.ID] || !validAddress(b.Address) || b.Key == "" || !fingerprintPattern.MatchString(b.Fingerprint) {
-			return settings{}, errors.New("invalid bridge configuration; repair config.json or pair again after moving it aside")
+		if !ValidBridgeID(b.ID) || seen[b.ID] || !ValidAddress(b.Address) || b.Key == "" || !fingerprintPattern.MatchString(b.Fingerprint) {
+			return Settings{}, errors.New("invalid bridge configuration; repair config.json or pair again after moving it aside")
 		}
 		seen[b.ID] = true
 	}
 	return result, nil
 }
 
-func saveSettings(path string, cfg settings) error {
-	if err := prepareStorage(path); err != nil {
+// SaveSettings atomically replaces the private settings file.
+func SaveSettings(path string, cfg Settings) error {
+	if err := PrepareStorage(path); err != nil {
 		return err
 	}
 	dir := filepath.Dir(path)
@@ -106,7 +115,8 @@ func saveSettings(path string, cfg settings) error {
 	return nil
 }
 
-func prepareStorage(path string) error {
+// PrepareStorage creates the 0700 directory and rejects unsafe existing paths.
+func PrepareStorage(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return errors.New("cannot create configuration directory")
 	}
@@ -119,17 +129,30 @@ func prepareStorage(path string) error {
 	return nil
 }
 
-func selectBridge(cfg settings, id string) (bridge, error) {
-	if id == "" && len(cfg.Bridges) == 1 {
-		return cfg.Bridges[0], nil
+// AddBridge replaces a bridge with the same ID or adds it, keeping IDs sorted.
+func (s *Settings) AddBridge(b Bridge) {
+	for i := range s.Bridges {
+		if s.Bridges[i].ID == b.ID {
+			s.Bridges[i] = b
+			return
+		}
 	}
-	for _, b := range cfg.Bridges {
+	s.Bridges = append(s.Bridges, b)
+	sort.Slice(s.Bridges, func(i, j int) bool { return s.Bridges[i].ID < s.Bridges[j].ID })
+}
+
+// Select returns the bridge with id, or the only paired bridge when id is empty.
+func (s Settings) Select(id string) (Bridge, error) {
+	if id == "" && len(s.Bridges) == 1 {
+		return s.Bridges[0], nil
+	}
+	for _, b := range s.Bridges {
 		if b.ID == id {
 			return b, nil
 		}
 	}
-	if id == "" && len(cfg.Bridges) > 1 {
-		return bridge{}, errors.New("multiple bridges paired; select one with --bridge ID before the command")
+	if id == "" && len(s.Bridges) > 1 {
+		return Bridge{}, errors.New("multiple bridges paired; select one with --bridge ID")
 	}
-	return bridge{}, errors.New("bridge not paired; run 'hue-cli pair --address IP' after pressing its link button")
+	return Bridge{}, errors.New("bridge not paired; run 'hue-cli pair --address IP' after pressing its link button")
 }
