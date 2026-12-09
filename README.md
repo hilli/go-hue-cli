@@ -94,8 +94,9 @@ hue-cli rooms set Stue --on true --brightness 30
 hue-cli zones list
 hue-cli zones set Upstairs --on false
 hue-cli groups list
-hue-cli groups get GROUPED_LIGHT_UUID
-hue-cli groups set GROUPED_LIGHT_UUID --on true
+hue-cli groups get Stue
+hue-cli groups set zone/Upstairs --on true
+hue-cli groups set Home --on false
 
 hue-cli scenes list
 hue-cli scenes get Stue/Relax
@@ -112,8 +113,11 @@ changing anything and suggest qualified names when available. Scenes accept
 `ROOM/SCENE` or `ZONE/SCENE`, even when the bare name is unique; lights also accept
 `ROOM/LIGHT`. For example, use `lights get "Office/Desk"` when several rooms have
 a Desk light. If names and location still cannot distinguish resources, the CLI
-shows their IDs instead of guessing. Hue `grouped_light` services have no names,
-so `groups` remains ID-only; use `rooms` or `zones` by name instead.
+shows their IDs instead of guessing. Hue `grouped_light` services have no names
+of their own, so `groups` uses its owner's name: a room or zone name,
+`room/NAME` or `zone/NAME` when a room and zone share a name, or `Home` for the
+bridge-wide group. A group whose owner cannot be found is shown as, for example,
+`(unknown room)` and can only be addressed by ID.
 
 Default output is for people: lists are sorted by name, lights and containers
 show on/off and brightness, scenes show their room/zone and status, and

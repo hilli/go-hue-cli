@@ -212,3 +212,141 @@ func TestCompletionIsReadOnly(t *testing.T) {
 		}
 	})
 }
+
+// TestGroupOwnerNames covers grouped lights named after their owners, a room
+// and zone sharing a name, the bridge-wide group and an unresolved owner.
+func TestGroupOwnerNames(t *testing.T) {
+	const (
+		stueZoneID  = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+		stueZoneGrp = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+		homeGrp     = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+		orphanGrp   = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+		missingRoom = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	)
+	setup := func(t *testing.T) (*atomic.Int32, *[]string) {
+		var puts atomic.Int32
+		var paths []string
+		data := namedBridge(t, &puts, &paths)
+		extra := map[string]string{
+			"zone":          fmt.Sprintf(`{"id":%q,"type":"zone","metadata":{"name":"Stue"},"children":[],"services":[{"rid":%q,"rtype":"grouped_light"}]}`, stueZoneID, stueZoneGrp),
+			"grouped_light": fmt.Sprintf(`{"id":%q,"type":"grouped_light","owner":{"rid":%q,"rtype":"zone"},"on":{"on":true},"dimming":{"brightness":10}}`, stueZoneGrp, stueZoneID),
+		}
+		for kind, raw := range extra {
+			var item hue.Resource
+			if err := json.Unmarshal([]byte(raw), &item); err != nil {
+				t.Fatal(err)
+			}
+			data[kind] = append(data[kind], item)
+		}
+		for _, raw := range []string{
+			fmt.Sprintf(`{"id":%q,"type":"grouped_light","owner":{"rid":%q,"rtype":"bridge_home"},"on":{"on":true},"dimming":{"brightness":60}}`, homeGrp, roomID),
+			fmt.Sprintf(`{"id":%q,"type":"grouped_light","owner":{"rid":%q,"rtype":"room"},"on":{"on":false}}`, orphanGrp, missingRoom),
+		} {
+			var item hue.Resource
+			if err := json.Unmarshal([]byte(raw), &item); err != nil {
+				t.Fatal(err)
+			}
+			data[hue.KindGroupedLight] = append(data[hue.KindGroupedLight], item)
+		}
+		return &puts, &paths
+	}
+
+	t.Run("human list and get", func(t *testing.T) {
+		puts, _ := setup(t)
+		out, _, err := call(t, "groups", "list")
+		if err != nil || puts.Load() != 0 {
+			t.Fatalf("list: %q, %v", out, err)
+		}
+		assertHumanOutput(t, out, "Home", "home", "(unknown room)")
+		for _, row := range [][]string{{"Stue", "room", "off"}, {"Stue", "zone", "on", "10%"}, {"Home", "home", "on", "60%"}} {
+			found := false
+			for _, line := range strings.Split(out, "\n") {
+				fields := strings.Fields(line)
+				found = found || strings.Join(fields[:min(len(fields), len(row))], " ") == strings.Join(row, " ")
+			}
+			if !found {
+				t.Fatalf("list lacks row %v:\n%s", row, out)
+			}
+		}
+		out, _, err = call(t, "groups", "get", orphanGrp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertHumanOutput(t, out, "(unknown room)", "off")
+	})
+
+	t.Run("resolve", func(t *testing.T) {
+		for _, tt := range []struct{ ref, id, want string }{
+			{"room/stue", testID, "Accepted: Stue (room) - on.\n"},
+			{"ZONE/Stue", stueZoneGrp, "Accepted: Stue (zone) - on.\n"},
+			{"home", homeGrp, "Accepted: Home - on.\n"},
+			{orphanGrp, orphanGrp, "Accepted: (unknown room) - on.\n"},
+		} {
+			puts, paths := setup(t)
+			out, _, err := call(t, "groups", "set", tt.ref, "--on", "true")
+			if err != nil || out != tt.want || puts.Load() != 1 || (*paths)[len(*paths)-1] != "PUT /clip/v2/resource/grouped_light/"+tt.id {
+				t.Fatalf("%s: %q, %v, %v", tt.ref, out, err, *paths)
+			}
+		}
+	})
+
+	t.Run("ambiguous and unresolved names never write", func(t *testing.T) {
+		for _, tt := range []struct {
+			ref  string
+			want []string
+		}{
+			{"stue", []string{"ambiguous", "nothing was changed", "room/NAME or zone/NAME", `"room/Stue"`, `"zone/Stue"`}},
+			{"(unknown room)", []string{`no grouped light named`}},
+		} {
+			puts, _ := setup(t)
+			out, _, err := call(t, "groups", "set", tt.ref, "--on", "true")
+			if err == nil || out != "" || puts.Load() != 0 || uuidOutput.MatchString(err.Error()) {
+				t.Fatalf("%s: %q, %v", tt.ref, out, err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q lacks %q", err, want)
+				}
+			}
+		}
+	})
+
+	t.Run("completion", func(t *testing.T) {
+		puts, _ := setup(t)
+		out, _, err := call(t, "__complete", "groups", "set", "")
+		if err != nil || puts.Load() != 0 {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"Home\thome", "Office\troom", "room/Stue\troom", "zone/Stue\tzone", "Køkken\tzone", orphanGrp + "\t(unknown room)"} {
+			if !strings.Contains("\n"+out, "\n"+want+"\n") {
+				t.Fatalf("completion %q lacks %q", out, want)
+			}
+		}
+		if strings.Contains("\n"+out, "\nStue\t") || strings.Contains(out, testID) {
+			t.Fatalf("completion offered an ambiguous name or needless ID: %q", out)
+		}
+		out, _, _ = call(t, "__complete", "groups", "set", "zone/st")
+		if !strings.Contains(out, "zone/stue\tzone\n") {
+			t.Fatalf("qualified completion: %q", out)
+		}
+	})
+
+	t.Run("agent and JSON stay raw", func(t *testing.T) {
+		for _, args := range [][]string{{"agent", "groups", "list"}, {"groups", "list", "--json"}, {"agent", "groups", "get", homeGrp}, {"groups", "get", homeGrp, "--json"}} {
+			_, paths := setup(t)
+			out, _, err := call(t, args...)
+			if err != nil || !json.Valid([]byte(out)) || !strings.Contains(out, `"owner":{"rid":`) {
+				t.Fatalf("%v: %s, %v", args, out, err)
+			}
+			if len(*paths) != 1 || strings.Contains(out, "Stue") || strings.Contains(out, "Home") || strings.Contains(out, "Aliases") {
+				t.Fatalf("%v did human lookups/enrichment: %s, %v", args, out, *paths)
+			}
+		}
+		_, paths := setup(t)
+		out, _, err := call(t, "groups", "set", "zone/stue", "--on", "false", "--json")
+		if err != nil || out != fmt.Sprintf(`{"accepted":true,"id":%q,"type":"grouped_light"}`+"\n", stueZoneGrp) ||
+			(*paths)[len(*paths)-1] != "PUT /clip/v2/resource/grouped_light/"+stueZoneGrp {
+			t.Fatalf("json write: %q, %v", out, err)
+		}
+	})
+}

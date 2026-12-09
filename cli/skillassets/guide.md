@@ -83,8 +83,9 @@ their `grouped_light` in `services`; scenes have `metadata.name` and
 
 Rooms and zones are named containers; switching them changes all their lights
 through their `grouped_light` service. `groups` are those `grouped_light`
-services, which have no names. Prefer rooms or zones when the user names a
-place.
+services, which have no names; their `owner` (`rid`, `rtype`) is the `room`,
+`zone` or `bridge_home` they switch. Prefer rooms or zones when the user names
+a place.
 Containers with no `grouped_light` service cannot be switched; do not infer an
 off state from a missing service.
 

@@ -48,14 +48,16 @@ func (c *Client) Named(ctx context.Context, kind string) ([]Named, error) {
 }
 
 // Describe resolves human context without adding fields to the raw resources.
+// Grouped lights take their owner's name: a room or zone name, qualified as
+// room/NAME or zone/NAME, or "Home" for the bridge-wide group.
 func (c *Client) Describe(ctx context.Context, kind string, items []Resource) ([]Named, error) {
 	var groups []Resource
 	needsPlaces := false
 	for _, item := range items {
 		needsPlaces = needsPlaces || item.Reference("group").ID != "" ||
-			(kind == KindLight && item.Reference("owner").ID != "")
+			((kind == KindLight || kind == KindGroupedLight) && item.Reference("owner").ID != "")
 	}
-	if needsPlaces && (kind == KindScene || kind == KindMotionArea || kind == KindLight) {
+	if needsPlaces && (kind == KindScene || kind == KindMotionArea || kind == KindLight || kind == KindGroupedLight) {
 		kinds := []string{KindRoom}
 		if kind != KindLight {
 			kinds = append(kinds, KindZone)
@@ -71,6 +73,10 @@ func (c *Client) Describe(ctx context.Context, kind string, items []Resource) ([
 	result := make([]Named, 0, len(items))
 	for _, item := range items {
 		n := Named{ID: item.Text("id"), Name: item.Name(), Resource: item}
+		if kind == KindGroupedLight {
+			result = append(result, groupOwner(n, groups))
+			continue
+		}
 		var places []string
 		for _, group := range groups {
 			ref := item.Reference("group")
@@ -113,6 +119,24 @@ func (c *Client) Describe(ctx context.Context, kind string, items []Resource) ([
 	return result, nil
 }
 
+// groupOwner names a grouped light after its owner. An unresolved owner leaves
+// Name empty so it can only be addressed by ID.
+func groupOwner(n Named, places []Resource) Named {
+	owner := n.Resource.Reference("owner")
+	n.PlaceType = owner.Type
+	if owner.Type == KindBridgeHome {
+		n.Name = "Home"
+		return n
+	}
+	for _, place := range places {
+		if place.Text("id") == owner.ID && place.Text("type") == owner.Type && place.Name() != "" {
+			n.Name = place.Name()
+			n.Qualified = owner.Type + "/" + n.Name
+		}
+	}
+	return n
+}
+
 // Match returns resources whose name or qualified name equals ref exactly,
 // or, when none do, case-insensitively.
 func Match(items []Named, ref string) []Named {
@@ -148,9 +172,6 @@ func (c *Client) ResolveNamed(ctx context.Context, kind, ref string) (Named, err
 	if strings.TrimSpace(ref) == "" {
 		return Named{}, fmt.Errorf("%s name must not be empty", nouns[kind])
 	}
-	if kind == KindGroupedLight && !ValidID(ref) {
-		return Named{}, errors.New("grouped_light services have no names; use a groups ID, or a rooms or zones name")
-	}
 	items, err := c.Named(ctx, kind)
 	if err != nil {
 		return Named{}, err
@@ -182,8 +203,12 @@ func (c *Client) ResolveNamed(ctx context.Context, kind, ref string) (Named, err
 		}
 		return matches[i].ID < matches[j].ID
 	})
+	qualified := "ROOM/NAME"
+	if kind == KindGroupedLight {
+		qualified = "room/NAME or zone/NAME"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s name %q is ambiguous (%d matches); nothing was changed. Use a qualified name (ROOM/NAME) or an ID:", nouns[kind], ref, len(matches))
+	fmt.Fprintf(&b, "%s name %q is ambiguous (%d matches); nothing was changed. Use a qualified name (%s) or an ID:", nouns[kind], ref, len(matches), qualified)
 	for _, m := range matches {
 		if len(m.Aliases) != 0 {
 			fmt.Fprintf(&b, "\n  %q", m.Aliases[len(m.Aliases)-1])

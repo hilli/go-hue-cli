@@ -32,14 +32,17 @@ func (a *app) resourceCommands(agent bool) []*cobra.Command {
 		case hue.KindMotionArea:
 			parent.Long = "List, inspect, enable or disable existing Hue motion_area_configuration resources.\nRequires bridge/firmware support and zones already created in the Hue app.\nThis does not toggle individual motion sensors or create local automation."
 		case hue.KindGroupedLight:
-			parent.Long = "Hue grouped_light services have no names; address them by ID, or use rooms/zones by name."
+			parent.Long = "Hue grouped_light services control every light in a room, zone or the whole home.\nAddress them by their room or zone name (room/NAME or zone/NAME when both share a name), Home, or ID."
+			if agent {
+				parent.Long = "Hue grouped_light services have no names; address them by ID. Each owner reference is its room, zone or bridge_home."
+			}
 		case hue.KindScene:
 			if !agent {
 				parent.Long = "Scenes are named per room or zone; use ROOM/SCENE when a scene name is ambiguous."
 			}
 		}
 		arg := "NAME|ID"
-		if agent || spec.kind == hue.KindGroupedLight {
+		if agent {
 			arg = "ID"
 		}
 		actions := []string{"list", "get"}
@@ -212,9 +215,11 @@ func completionCandidates(items []hue.Named, prefix string, names bool) []string
 	for _, item := range items {
 		if names {
 			for _, alias := range item.Aliases {
-				candidate, ok := completionPrefix(alias, prefix)
-				if ok {
+				if candidate, ok := completionPrefix(alias, prefix); ok {
 					description := item.Location
+					if item.Resource.Text("type") == hue.KindGroupedLight {
+						description = groupType(item)
+					}
 					if description == "" {
 						description = item.Resource.Text("type")
 					}
@@ -226,6 +231,9 @@ func completionCandidates(items []hue.Named, prefix string, names bool) []string
 			description := item.Qualified
 			if description == "" {
 				description = item.Name
+			}
+			if description == "" && item.Resource.Text("type") == hue.KindGroupedLight {
+				description = displayName(item)
 			}
 			if description = hue.Printable(description); description != "" {
 				values = append(values, item.ID+"\t"+description)

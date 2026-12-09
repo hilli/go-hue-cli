@@ -42,12 +42,30 @@ func writeTable(out io.Writer, rows [][]string) error {
 
 func displayName(n hue.Named) string {
 	if n.Name == "" {
-		return n.ID // grouped_light and genuinely unnamed resources need an ID.
+		if n.Resource.Text("type") == hue.KindGroupedLight {
+			owner := n.PlaceType
+			if owner == "" {
+				owner = "owner"
+			}
+			return "(unknown " + strings.ReplaceAll(owner, "_", " ") + ")"
+		}
+		return n.ID // genuinely unnamed resources need an ID.
 	}
 	if len(n.Aliases) == 0 {
 		return n.Name + " (" + n.ID + ")"
 	}
 	return n.Name
+}
+
+// groupType names what a grouped light controls: a room, a zone or the home.
+func groupType(n hue.Named) string {
+	switch n.PlaceType {
+	case "":
+		return "-"
+	case hue.KindBridgeHome:
+		return "home"
+	}
+	return strings.ReplaceAll(n.PlaceType, "_", " ")
 }
 
 func place(n hue.Named) string {
@@ -174,7 +192,7 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 	case hue.KindRoom, hue.KindZone:
 		headers = []string{strings.ToUpper(kind), "STATE", "BRIGHTNESS"}
 	case hue.KindGroupedLight:
-		headers = []string{"GROUP ID", "STATE", "BRIGHTNESS"}
+		headers = []string{"GROUP", "TYPE", "STATE", "BRIGHTNESS"}
 	default:
 		return fmt.Errorf("unsupported human resource type %q", kind)
 	}
@@ -189,6 +207,8 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 			row = append(row, place(n), switchState(r["enabled"], "enabled", "disabled"), strings.ReplaceAll(field(r, "health"), "_", " "))
 		case hue.KindLight:
 			row = append(row, place(n), lightState(r), brightness(r))
+		case hue.KindGroupedLight:
+			row = append(row, groupType(n), lightState(r), brightness(r))
 		default:
 			row = append(row, lightState(r), brightness(r))
 		}
@@ -217,6 +237,9 @@ func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.Stat
 	name := displayName(n)
 	if n.Location != "" {
 		name += " in " + n.Location
+	}
+	if n.Resource.Text("type") == hue.KindGroupedLight && n.Name != "" && (n.PlaceType == hue.KindRoom || n.PlaceType == hue.KindZone) {
+		name += " (" + n.PlaceType + ")"
 	}
 	var changes []string
 	switch action {

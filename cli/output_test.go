@@ -31,6 +31,8 @@ func TestHumanResourceOutput(t *testing.T) {
 		{[]string{"scenes", "get", "Køkken/Relax"}, []string{"Relax", "Køkken (zone)", "active"}},
 		{[]string{"motion-zones", "list"}, []string{"Hallway", "Stue (room)", "disabled", "healthy"}},
 		{[]string{"motion-zones", "get", "Hallway"}, []string{"Hallway", "Stue (room)", "disabled", "healthy", "PARTICIPANTS"}},
+		{[]string{"groups", "list"}, []string{"GROUP", "TYPE", "Stue", "room", "off", "Køkken", "zone", "49.8%"}},
+		{[]string{"groups", "get", "Office"}, []string{"GROUP", "Office", "TYPE", "room", "on", "85%"}},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -66,6 +68,8 @@ func TestHumanWriteConfirmations(t *testing.T) {
 		{[]string{"scenes", "activate", secondID}, "Accepted: Relax in Køkken - activate scene.\n"},
 		{[]string{"motion-zones", "enable", "Hallway"}, "Accepted: Hallway in Stue - enable.\n"},
 		{[]string{"motion-zones", "disable", "Hallway"}, "Accepted: Hallway in Stue - disable.\n"},
+		{[]string{"groups", "set", "Stue", "--on", "false"}, "Accepted: Stue (room) - off.\n"},
+		{[]string{"groups", "set", thirdID, "--brightness", "20"}, "Accepted: Køkken (zone) - brightness 20%.\n"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -161,12 +165,6 @@ func TestHumanIDsOnlyWhenNeeded(t *testing.T) {
 	var puts atomic.Int32
 	var paths []string
 	data := namedBridge(t, &puts, &paths)
-	for _, args := range [][]string{{"groups", "list"}, {"groups", "get", testID}, {"groups", "set", testID, "--on", "false"}} {
-		out, _, err := call(t, args...)
-		if err != nil || !strings.Contains(out, testID) {
-			t.Fatalf("unnamed group needs an ID: %q, %v", out, err)
-		}
-	}
 	data["room"][1]["metadata"] = json.RawMessage(`{"name":"Stue"}`)
 	out, _, err := call(t, "rooms", "list")
 	if err != nil || !strings.Contains(out, roomID) || !strings.Contains(out, officeID) {

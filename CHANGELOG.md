@@ -5,7 +5,8 @@
 ### Added
 
 - Local Hue bridge discovery and private pairing.
-- Named light, room, zone, scene and motion-aware-zone controls.
+- Named light, room, zone, group, scene and motion-aware-zone controls; groups
+  are named after their room, zone or Home.
 - Human-readable state and scene locations, with a stable-ID JSON agent interface.
 - Shell completion and safe agent skill installation, updates and removal.
 - Multi-platform release archives, Homebrew and Scoop distribution, and Linux packages.

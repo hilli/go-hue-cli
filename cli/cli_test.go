@@ -349,7 +349,7 @@ func TestInvalidInputNeverCallsBridge(t *testing.T) {
 		{"agent", "scenes", "activate", "Living/Relax"},
 		{"lights", "get", ""},
 		{"lights", "set", "Desk", "--on", "maybe"},
-		{"groups", "set", "Kitchen", "--on", "true"},
+		{"agent", "groups", "set", "Stue", "--on", "true"},
 		{"bridges", "--bridge", testBridgeID},
 		{"agent", "bridges", "--bridge", testBridgeID},
 		{"lights", "get", testID, "extra"},
