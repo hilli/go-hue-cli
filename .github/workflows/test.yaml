@@ -1,0 +1,46 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The interactive completion tests skip unless these are present.
+      - name: Install shell completion test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bash-completion zsh
+          command -v python3 bash zsh
+          test -f /usr/share/bash-completion/bash_completion
+
+      - name: Test
+        shell: bash
+        run: |
+          go test -race -v ./... | tee "$RUNNER_TEMP/test.log"
+          for subtest in bash zsh; do
+            grep -q -- "--- PASS: TestInteractiveShellCompletion/$subtest " "$RUNNER_TEMP/test.log" || {
+              echo "::error::TestInteractiveShellCompletion/$subtest did not run and pass"
+              exit 1
+            }
+          done
