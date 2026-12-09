@@ -388,9 +388,9 @@ skipped tests.
 ## Releases
 
 The tag workflow uses GoReleaser v2 to build six `CGO_ENABLED=0` targets and
-publish archives, checksums and Linux packages. It opens a cask-update PR in
-`hilli/homebrew-tap` and updates `hilli/scoop-bucket`. Homebrew availability
-therefore waits for that PR to be merged. Release binaries embed the version,
+publish archives, checksums and Linux packages. It opens update PRs in
+`hilli/homebrew-tap` and `hilli/scoop-bucket`, so Homebrew and Scoop
+availability waits for those PRs to be merged. Release binaries embed the version,
 commit and build date shown by `hue-cli --version`; development builds report
 `dev` and `unknown` metadata.
 
@@ -404,7 +404,7 @@ Configure these repository secrets:
 
 | Secret | Purpose |
 | --- | --- |
-| `PACKAGES_TOKEN` | Token with Contents read/write access to `hilli/homebrew-tap` and `hilli/scoop-bucket`, and Pull requests read/write access to the tap. |
+| `PACKAGES_TOKEN` | Token with Contents and Pull requests read/write access to `hilli/homebrew-tap` and `hilli/scoop-bucket`. |
 | `MASTODON_CLIENT_ID` | Optional Mastodon app client key. |
 | `MASTODON_CLIENT_SECRET` | Optional Mastodon app client secret. |
 | `MASTODON_ACCESS_TOKEN` | Optional Mastodon app token with `write:statuses` permission on `mastodon.social`. |

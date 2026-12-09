@@ -84,7 +84,12 @@ scoops:
     repository:
       owner: hilli
       name: scoop-bucket
+      branch: release-hue-cli-{{ .Tag }}
       token: "{{ .Env.PACKAGES_TOKEN }}"
+      pull_request:
+        enabled: true
+        draft: false
+        token: "{{ .Env.PACKAGES_TOKEN }}"
 
 nfpms:
   - id: packages
