@@ -84,7 +84,7 @@ spaces; non-ASCII names work as-is.
 ```sh
 hue-cli lights list
 hue-cli lights get "Entre skohylde"
-hue-cli lights set "Entre skohylde" --on true --brightness 45
+hue-cli lights set "Entre skohylde" --on --brightness 45
 hue-cli lights set "Bad dør" --off
 hue-cli lights set "Bad dør" "Entre skohylde" --off
 hue-cli lights get "Bad dør" "Entre skohylde"
@@ -92,12 +92,12 @@ hue-cli lights set LIGHT_UUID --off
 
 hue-cli rooms list
 hue-cli rooms get Stue
-hue-cli rooms set Stue --on true --brightness 30
+hue-cli rooms set Stue --on --brightness 30
 hue-cli zones list
 hue-cli zones set Upstairs Køkken --off
 hue-cli groups list
 hue-cli groups get Stue
-hue-cli groups set zone/Upstairs --on true
+hue-cli groups set zone/Upstairs --on
 hue-cli groups set Home --off
 
 hue-cli scenes list
@@ -150,10 +150,11 @@ Containers without a light service remain readable (shown as `no light service`)
 but cannot be switched. Invalid or ambiguous services are errors, never guessed. Scene activation uses
 `recall.action=active`. Creating/deleting resources is intentionally out of scope.
 
-`--off` is the same as `--on false`; `--on` still takes an explicit `true` or
-`false`, and combining `--on` with `--off` is rejected. Brightness is a finite
+`--on` and `--off` are switches that take no value, and combining them is
+rejected. The older `--on true` and `--on false` forms are rejected with a hint
+before anything is sent. Brightness is a finite
 percentage from 0 through 100. Setting brightness alone does not implicitly turn
-a light on; use `--on true` when needed. The bridge
+a light on; add `--on` when needed. The bridge
 enforces device capabilities and may clamp supported brightness levels.
 With multiple paired bridges, add `--bridge BRIDGE_ID`; selection is otherwise
 automatic only when exactly one bridge is paired. IDs are scoped to that bridge.
@@ -249,7 +250,7 @@ hue-cli agent bridges
 hue-cli agent lights list
 hue-cli agent lights get LIGHT_UUID
 hue-cli agent lights get LIGHT_UUID OTHER_LIGHT_UUID
-hue-cli agent --bridge BRIDGE_ID lights set LIGHT_UUID --on true
+hue-cli agent --bridge BRIDGE_ID lights set LIGHT_UUID --on
 hue-cli agent lights set LIGHT_UUID OTHER_LIGHT_UUID --off
 hue-cli agent rooms set ROOM_UUID --brightness 30
 hue-cli agent scenes activate SCENE_UUID

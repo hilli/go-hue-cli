@@ -117,24 +117,23 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 	}
 	cmd.ValidArgsFunction = a.completeResources(spec.kind, agent, multi)
 	if action == "set" {
-		cmd.Flags().String("on", "", "Switch on or off: true or false (explicit value required)")
-		cmd.Flags().Bool("off", false, "Switch off; the same as --on false")
+		cmd.Flags().Bool("on", false, "Switch on")
+		cmd.Flags().Bool("off", false, "Switch off")
 		cmd.Flags().String("brightness", "", "Set brightness from 0 to 100; does not implicitly turn on")
-		_ = cmd.RegisterFlagCompletionFunc("on", cobra.FixedCompletions([]string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp))
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		var state hue.State
+		if action == "set" {
+			var err error
+			if state, err = parseState(cmd, args); err != nil {
+				return err
+			}
+		}
 		if agent {
 			for _, ref := range args {
 				if !hue.ValidID(ref) {
 					return errors.New("provide exact Hue v2 resource UUIDs; list resources to find IDs")
 				}
-			}
-		}
-		var state hue.State
-		if action == "set" {
-			var err error
-			if state, err = parseState(cmd); err != nil {
-				return err
 			}
 		}
 		c, err := a.client()
@@ -292,23 +291,28 @@ func (r targetRun) set(ctx context.Context, targets []hue.Named, state hue.State
 	return failure
 }
 
-func parseState(cmd *cobra.Command) (hue.State, error) {
+func parseState(cmd *cobra.Command, targets []string) (hue.State, error) {
 	var state hue.State
+	// A former "--on false" parses as --on plus a target named "false".
+	for _, target := range targets {
+		if target == "true" || target == "false" {
+			return state, fmt.Errorf("--on and --off take no value; remove %q and use --on or --off", target)
+		}
+	}
 	flags := cmd.Flags()
 	if flags.Changed("on") && flags.Changed("off") {
 		return state, errors.New("use either --on or --off, not both")
 	}
 	if flags.Changed("on") {
-		value, _ := flags.GetString("on")
-		if value != "true" && value != "false" {
-			return state, errors.New("--on must be exactly true or false")
+		if on, _ := flags.GetBool("on"); !on {
+			return state, errors.New("--on takes no value; use --off to switch off")
 		}
-		on := value == "true"
+		on := true
 		state.On = &on
 	}
 	if flags.Changed("off") {
 		if off, _ := flags.GetBool("off"); !off {
-			return state, errors.New("--off takes no value; use --on true to switch on")
+			return state, errors.New("--off takes no value; use --on to switch on")
 		}
 		on := false
 		state.On = &on

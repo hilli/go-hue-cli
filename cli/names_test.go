@@ -101,10 +101,10 @@ func TestHumanCommandsResolveNames(t *testing.T) {
 		args []string
 		put  string
 	}{
-		{[]string{"lights", "set", "Entre skohylde", "--on", "false"}, "/clip/v2/resource/light/" + testID},
+		{[]string{"lights", "set", "Entre skohylde", "--off"}, "/clip/v2/resource/light/" + testID},
 		{[]string{"lights", "set", "bad DØR", "--brightness", "10"}, "/clip/v2/resource/light/" + secondID},
-		{[]string{"lights", "set", "desk", "--on", "true"}, "/clip/v2/resource/light/" + fourthID},
-		{[]string{"lights", "set", strings.ToUpper(thirdID), "--on", "true"}, "/clip/v2/resource/light/" + thirdID},
+		{[]string{"lights", "set", "desk", "--on"}, "/clip/v2/resource/light/" + fourthID},
+		{[]string{"lights", "set", strings.ToUpper(thirdID), "--on"}, "/clip/v2/resource/light/" + thirdID},
 		{[]string{"scenes", "activate", "Read"}, "/clip/v2/resource/scene/" + thirdID},
 		{[]string{"scenes", "activate", "køkken/relax"}, "/clip/v2/resource/scene/" + secondID},
 	}
@@ -135,10 +135,10 @@ func TestAmbiguousOrUnknownNamesNeverWrite(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"lights", "set", "DESK", "--on", "true"}, []string{"ambiguous", "nothing was changed", "Stue/Desk", "Office/desk"}},
+		{[]string{"lights", "set", "DESK", "--on"}, []string{"ambiguous", "nothing was changed", "Stue/Desk", "Office/desk"}},
 		{[]string{"scenes", "activate", "relax"}, []string{"ambiguous", "ROOM/NAME", "Stue/Relax", "Køkken/Relax"}},
-		{[]string{"lights", "set", "Nope", "--on", "true"}, []string{`no light named "Nope"`}},
-		{[]string{"lights", "set", "../secrets", "--on", "true"}, []string{"no light named"}},
+		{[]string{"lights", "set", "Nope", "--on"}, []string{`no light named "Nope"`}},
+		{[]string{"lights", "set", "../secrets", "--on"}, []string{"no light named"}},
 	}
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
@@ -182,6 +182,7 @@ func TestCompletionIsReadOnly(t *testing.T) {
 		{[]string{"agent", "lights", "get", ""}, []string{testID + "\tEntre skohylde", fourthID + "\tOffice/desk"}, []string{"Entre skohylde\t"}},
 		{[]string{"agent", "lights", "get", "Entre"}, nil, []string{"Entre skohylde"}},
 		{[]string{"lights", "set", "Entre skohylde", ""}, []string{"Bad dør\tlight", "Stue/Desk\tStue"}, []string{"Entre skohylde\t"}},
+		{[]string{"lights", "set", "--on", ""}, []string{"Bad dør\tlight", "Entre skohylde\tlight"}, []string{"true", "false"}},
 		{[]string{"lights", "get", "Stue/Desk", "bad dør", "Off"}, []string{"Office/desk\tOffice"}, []string{"Stue/Desk", "Bad dør"}},
 		{[]string{"agent", "lights", "set", strings.ToUpper(testID), ""}, []string{secondID + "\tBad dør"}, []string{testID}},
 		{[]string{"groups", "set", "Stue", ""}, []string{"Office\troom", "zone/Køkken\tzone"}, []string{"Stue\t", "room/Stue"}},
@@ -299,7 +300,7 @@ func TestGroupOwnerNames(t *testing.T) {
 			{orphanGrp, orphanGrp, "Accepted: (unknown room) - on.\n"},
 		} {
 			puts, paths := setup(t)
-			out, _, err := call(t, "groups", "set", tt.ref, "--on", "true")
+			out, _, err := call(t, "groups", "set", tt.ref, "--on")
 			if err != nil || out != tt.want || puts.Load() != 1 || (*paths)[len(*paths)-1] != "PUT /clip/v2/resource/grouped_light/"+tt.id {
 				t.Fatalf("%s: %q, %v, %v", tt.ref, out, err, *paths)
 			}
@@ -315,7 +316,7 @@ func TestGroupOwnerNames(t *testing.T) {
 			{"(unknown room)", []string{`no grouped light named`}},
 		} {
 			puts, _ := setup(t)
-			out, _, err := call(t, "groups", "set", tt.ref, "--on", "true")
+			out, _, err := call(t, "groups", "set", tt.ref, "--on")
 			if err == nil || out != "" || puts.Load() != 0 || uuidOutput.MatchString(err.Error()) {
 				t.Fatalf("%s: %q, %v", tt.ref, out, err)
 			}
@@ -359,7 +360,7 @@ func TestGroupOwnerNames(t *testing.T) {
 			}
 		}
 		_, paths := setup(t)
-		out, _, err := call(t, "groups", "set", "zone/stue", "--on", "false", "--json")
+		out, _, err := call(t, "groups", "set", "zone/stue", "--off", "--json")
 		if err != nil || out != fmt.Sprintf(`{"accepted":true,"id":%q,"type":"grouped_light"}`+"\n", stueZoneGrp) ||
 			(*paths)[len(*paths)-1] != "PUT /clip/v2/resource/grouped_light/"+stueZoneGrp {
 			t.Fatalf("json write: %q, %v", out, err)
@@ -500,7 +501,7 @@ func TestMultipleTargetsResolveBeforeWriting(t *testing.T) {
 	}{
 		{[]string{"lights", "set", "Entre skohylde", "DESK", "--off"}, []string{`"DESK" is ambiguous`, "1 of 2", "nothing was changed"}},
 		{[]string{"lights", "set", "Entre skohylde", "Nope", "--off", "--json"}, []string{`no light named "Nope"`, "nothing was changed"}},
-		{[]string{"lights", "set", "Nope", "DESK", "--on", "true"}, []string{"2 of 2", `"Nope"`, `"DESK"`}},
+		{[]string{"lights", "set", "Nope", "DESK", "--on"}, []string{"2 of 2", `"Nope"`, `"DESK"`}},
 		{[]string{"lights", "set", testID, unknownID, "--off", "--json"}, []string{unknownID + " not found"}},
 		{[]string{"agent", "lights", "set", testID, unknownID, "--off"}, []string{unknownID + " not found", "nothing was changed"}},
 		{[]string{"rooms", "set", "Stue", "Loft", "--off"}, []string{"Loft: ", "nothing was changed"}},
@@ -576,16 +577,22 @@ func TestMultipleTargetsResolveBeforeWriting(t *testing.T) {
 func TestOnOffFlags(t *testing.T) {
 	var count atomic.Int32
 	installBridge(t, func(http.ResponseWriter, *http.Request) { count.Add(1) })
-	for args, want := range map[string]string{
-		"--on true --off":  "use either --on or --off, not both",
-		"--off --on=false": "use either --on or --off, not both",
-		"--off=false":      "--off takes no value; use --on true to switch on",
-		"--on yes":         "--on must be exactly true or false",
+	for _, tt := range []struct {
+		args string
+		want string
+	}{
+		{"lights set " + testID + " --on --off", "use either --on or --off, not both"},
+		{"lights set " + testID + " --off --on=false", "use either --on or --off, not both"},
+		{"lights set " + testID + " --on=false", "--on takes no value; use --off to switch off"},
+		{"lights set " + testID + " --off=false", "--off takes no value; use --on to switch on"},
+		{"lights set Desk --on false", `--on and --off take no value; remove "false" and use --on or --off`},
+		{"rooms set Stue Office --on true --brightness 40", `--on and --off take no value; remove "true" and use --on or --off`},
+		{"agent lights set " + testID + " --off true", `--on and --off take no value; remove "true" and use --on or --off`},
 	} {
-		t.Run(args, func(t *testing.T) {
-			_, _, err := call(t, append([]string{"lights", "set", testID}, strings.Fields(args)...)...)
-			if err == nil || err.Error() != want {
-				t.Fatalf("error %v, want %q", err, want)
+		t.Run(tt.args, func(t *testing.T) {
+			_, _, err := call(t, strings.Fields(tt.args)...)
+			if err == nil || err.Error() != tt.want {
+				t.Fatalf("error %v, want %q", err, tt.want)
 			}
 		})
 	}

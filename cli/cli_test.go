@@ -212,11 +212,11 @@ func TestWritesUseExactHuePayloads(t *testing.T) {
 		kind string
 		body string
 	}{
-		{"light-off", []string{"lights", "set", testID, "--on", "false"}, "light", `{"on":{"on":false}}`},
+		{"light-on", []string{"lights", "set", testID, "--on"}, "light", `{"on":{"on":true}}`},
 		{"brightness-zero", []string{"lights", "set", testID, "--brightness", "0"}, "light", `{"dimming":{"brightness":0}}`},
 		{"brightness-max", []string{"lights", "set", testID, "--brightness", "100"}, "light", `{"dimming":{"brightness":100}}`},
-		{"combined", []string{"lights", "set", testID, "--on=true", "--brightness=45.5"}, "light", `{"on":{"on":true},"dimming":{"brightness":45.5}}`},
-		{"group", []string{"groups", "set", testID, "--on", "true"}, "grouped_light", `{"on":{"on":true}}`},
+		{"combined", []string{"lights", "set", testID, "--on", "--brightness=45.5"}, "light", `{"on":{"on":true},"dimming":{"brightness":45.5}}`},
+		{"group", []string{"groups", "set", testID, "--on"}, "grouped_light", `{"on":{"on":true}}`},
 		{"off-flag", []string{"lights", "set", testID, "--off"}, "light", `{"on":{"on":false}}`},
 		{"off-dimmed", []string{"lights", "set", testID, "--off", "--brightness", "0"}, "light", `{"on":{"on":false},"dimming":{"brightness":0}}`},
 		{"group-off", []string{"groups", "set", testID, "--off"}, "grouped_light", `{"on":{"on":false}}`},
@@ -298,7 +298,7 @@ func TestRoomAndZoneResolveGroupedLight(t *testing.T) {
 				})
 				args := []string{"agent", command, action, testID}
 				if action == "set" {
-					args = append(args, "--on", "false")
+					args = append(args, "--off")
 				}
 				out, _, err := call(t, args...)
 				if err != nil || count.Load() != 2 {
@@ -324,7 +324,7 @@ func TestBadGroupServicesNeverWrite(t *testing.T) {
 				}
 				fmt.Fprintf(w, `{"errors":[],"data":[{"id":%q,"type":"room","services":%s}]}`, testID, services)
 			})
-			out, _, err := call(t, "--json", "rooms", "set", testID, "--on", "true")
+			out, _, err := call(t, "--json", "rooms", "set", testID, "--on")
 			if err == nil || out != "" || count.Load() != 1 {
 				t.Fatalf("invalid group accepted: %s, %v", out, err)
 			}
@@ -337,19 +337,18 @@ func TestInvalidInputNeverCallsBridge(t *testing.T) {
 	installBridge(t, func(_ http.ResponseWriter, _ *http.Request) { count.Add(1) })
 	tests := [][]string{
 		{"lights", "set", testID},
-		{"lights", "set", testID, "--on", "yes"},
+		{"lights", "set", testID, "--on=yes"},
 		{"lights", "set", testID, "--on="},
-		{"lights", "set", testID, "--on"},
 		{"lights", "set", testID, "--brightness", "NaN"},
 		{"lights", "set", testID, "--brightness", "+Inf"},
 		{"lights", "set", testID, "--brightness", "-1"},
 		{"lights", "set", testID, "--brightness", "100.01"},
 		{"lights", "set", testID, "--brightness", "garbage"},
 		{"lights", "set", testID, "--brightness="},
-		{"lights", "set", testID, "--on", "true", "--off"},
+		{"lights", "set", testID, "--on", "--off"},
 		{"lights", "set", testID, "--on=false", "--off"},
 		{"lights", "set", testID, "--off=false"},
-		{"lights", "set", testID, "--off", "--on", "true", "--brightness", "5"},
+		{"lights", "set", testID, "--off", "--on", "--brightness", "5"},
 		{"agent", "lights", "set", testID, "Desk", "--off"},
 		{"agent", "lights", "get", testID, "../secrets"},
 		{"scenes", "activate", testID, "extra"},
@@ -358,16 +357,16 @@ func TestInvalidInputNeverCallsBridge(t *testing.T) {
 		{"agent", "lights", "get", "Desk"},
 		{"agent", "scenes", "activate", "Living/Relax"},
 		{"lights", "get", ""},
-		{"lights", "set", "Desk", "--on", "maybe"},
-		{"agent", "groups", "set", "Stue", "--on", "true"},
+		{"lights", "set", "Desk", "--on=maybe"},
+		{"agent", "groups", "set", "Stue", "--on"},
 		{"bridges", "--bridge", testBridgeID},
 		{"agent", "bridges", "--bridge", testBridgeID},
 		{"lights", "get", testID, ""},
 		{"lights", "list", "extra"},
 		{"lights", "disable", testID},
-		{"scenes", "set", testID, "--on", "true"},
-		{"motion-zones", "set", testID, "--on", "true"},
-		{"motion-zones", "enable", testID, "--on", "true"},
+		{"scenes", "set", testID, "--on"},
+		{"motion-zones", "set", testID, "--on"},
+		{"motion-zones", "enable", testID, "--on"},
 		{"--bridge", "../bridge", "lights", "list"},
 		{"pair", "--address", "https://user:secret@example.com"},
 		{"pair", "--address", "127.0.0.1:0"},
@@ -407,8 +406,8 @@ func TestBridgeFailuresDoNotLeakOrSucceed(t *testing.T) {
 		{"null", 200, `null`, nil},
 		{"missing-get", 200, `{"errors":[],"data":[]}`, []string{"lights", "get", testID}},
 		{"mismatched-get", 200, fmt.Sprintf(`{"errors":[],"data":[{"id":%q,"type":"scene"}]}`, testID), []string{"lights", "get", testID}},
-		{"empty-write", 200, `{"errors":[],"data":[]}`, []string{"lights", "set", testID, "--on", "true"}},
-		{"wrong-write", 200, fmt.Sprintf(`{"errors":[],"data":[{"rid":%q,"rtype":"scene"}]}`, testID), []string{"lights", "set", testID, "--on", "true"}},
+		{"empty-write", 200, `{"errors":[],"data":[]}`, []string{"lights", "set", testID, "--on"}},
+		{"wrong-write", 200, fmt.Sprintf(`{"errors":[],"data":[{"rid":%q,"rtype":"scene"}]}`, testID), []string{"lights", "set", testID, "--on"}},
 		{"too-large", 200, strings.Repeat("x", 4*1024*1024+1), nil},
 	}
 	for _, tt := range tests {
