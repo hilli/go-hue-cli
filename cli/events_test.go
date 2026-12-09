@@ -236,7 +236,7 @@ func TestEventFailuresAndCancellation(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			var stdout, stderr io.Writer = io.Discard, io.Discard
+			stdout, stderr := io.Discard, io.Discard
 			if target == "stdout" {
 				stdout = failingWriter{}
 			} else {

@@ -176,8 +176,9 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		if strings.ToLower(a.Name) != strings.ToLower(b.Name) {
-			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		aName, bName := strings.ToLower(a.Name), strings.ToLower(b.Name)
+		if aName != bName {
+			return aName < bName
 		}
 		return strings.ToLower(a.Location) < strings.ToLower(b.Location)
 	})

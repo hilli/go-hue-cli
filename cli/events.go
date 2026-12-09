@@ -110,7 +110,7 @@ func (cache eventCache) write(out io.Writer, event hue.Event) error {
 		for _, patch := range patches {
 			ref := resourceRef(patch)
 			if ref.ID == "" || ref.Type == "" {
-				return errors.New("Hue event resource is missing its ID or type")
+				return errors.New("bridge event resource is missing its ID or type")
 			}
 			item, err := mergeEventResource(cache[ref], patch)
 			if err != nil {
