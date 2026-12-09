@@ -38,6 +38,11 @@ func (c *Client) List(ctx context.Context, kind string) ([]Resource, error) {
 	return items, nil
 }
 
+// Snapshot reads all resource types once, for event-stream name and owner context.
+func (c *Client) Snapshot(ctx context.Context) ([]Resource, error) {
+	return c.resources(ctx, http.MethodGet, "", "", nil)
+}
+
 // Get returns one resource. Rooms and zones include their grouped_light state.
 func (c *Client) Get(ctx context.Context, kind, id string) (Resource, error) {
 	result, err := c.get(ctx, kind, id)

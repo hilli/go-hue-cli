@@ -55,6 +55,7 @@ hue-cli agent motion-zones list
 hue-cli agent motion-zones get ID
 hue-cli agent motion-zones enable ID
 hue-cli agent motion-zones disable ID
+hue-cli agent events
 ```
 
 `set` needs `--on`, `--brightness`, or both. `--on` takes exactly `true` or
@@ -71,6 +72,7 @@ on; send `--on true` as well when the user wants it on.
 - Writes print `{"id":"…","type":"…","accepted":true}`. For rooms and zones,
   the id and type are the room or zone; the bridge applies the change to its
   `grouped_light` service.
+- `events` continuously emits JSON Lines; see the stream contract below.
 
 Useful fields: lights and grouped lights have `on.on` and
 `dimming.brightness`; rooms and zones list member devices in `children` and
@@ -102,3 +104,32 @@ their `enabled` field; `list` and `get` show `name`, `enabled`, `group`,
 `participants` and `health`. hue-cli cannot create zones, change sensitivity,
 toggle individual motion sensors or edit automations. If the list is empty,
 the bridge has no motion-aware zones or does not support them.
+
+## Passive event listening
+
+`hue-cli agent events [--bridge BRIDGE_ID]` listens to Hue SSE, without polling
+or changing any devices. It runs until interrupted; bound the lifetime of a
+listening task and stop it afterwards. Ctrl-C exits successfully. Never toggle
+devices merely to generate an event unless the user explicitly requests it.
+
+Each stdout line is one complete JSON object with exactly three wrapper fields:
+
+```json
+{"sse_id":"1733756400:0","sse_event":"message","data":[{"creationtime":"2026-12-09T15:00:00Z","id":"22222222-2222-4222-8222-222222222222","type":"update","data":[{"id":"11111111-1111-4111-8111-111111111111","type":"light","on":{"on":false}}]}]}
+```
+
+`sse_id` is the stream's resume cursor, not a resource ID; it may be empty.
+`sse_event` is the SSE event type (default `"message"`). `data` preserves the
+entire Hue array, including unknown types, fields and numeric precision.
+Iterate each envelope's `data` array for resource changes. Updates are partial:
+an omitted field does not mean zero, false or null. Do not equate an update
+notification with the completion of a prior command.
+
+Stdout contains only records, not connection messages or comment keepalives.
+Status/reconnect diagnostics go to stderr. Network interruptions, HTTP 429 and
+server errors retry with 1-30 second exponential backoff and `Last-Event-ID`.
+Replay or gaps are possible; this is not an exactly-once history. Re-read state
+when reconciliation matters. Authentication, certificate, malformed/oversized
+frames and output errors terminate with a nonzero exit; previously emitted
+records are still valid. The stream has no ordinary 10-second lifetime timeout.
+Root `events --json` uses the identical contract; do not parse human `events`.

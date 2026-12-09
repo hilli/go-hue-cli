@@ -18,7 +18,10 @@ import (
 //go:embed skillassets/SKILL.md
 var skillBootstrap string
 
-var previousSkillBootstraps []string
+//go:embed skillassets/SKILL.v1.md
+var skillBootstrapV1 string
+
+var previousSkillBootstraps = []string{skillBootstrapV1}
 
 //go:embed skillassets/guide.md
 var skillGuide string

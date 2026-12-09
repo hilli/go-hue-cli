@@ -165,6 +165,61 @@ an unsupported endpoint returns an error. This CLI does not create motion-aware
 zones, switch individual sensors, or emulate automations locally. See the
 [motion area configuration API](https://www.openhue.io/api/openhue-api-1/motion-area-configuration).
 
+## Listen for events
+
+```sh
+hue-cli events
+hue-cli events --bridge BRIDGE_ID
+hue-cli agent events
+hue-cli events --json
+```
+
+These commands listen to the bridge's `/eventstream/clip/v2` SSE endpoint;
+they never poll for changes or write to the bridge. Stop with Ctrl-C (a clean,
+successful exit). Human output shows only the reported changes, with cached
+names and room/zone context, for example:
+
+```text
+2026-12-09T15:00:00Z  Light Desk in Office: off
+2026-12-09T15:00:01Z  Scene Relax in Upstairs: scene active
+2026-12-09T15:00:02Z  Motion sensor Hallway in Office: motion detected
+```
+
+Human mode reads one bounded resource snapshot after each connection, then
+updates its name/owner cache from add/update/delete events. Partial updates do
+not invent omitted on/off, brightness or sensor readings. Unknown resources
+use a readable type and `(unnamed)`, not a UUID; unfamiliar fields are summarized
+as changed. Use JSON for the complete details.
+
+`agent events` and `events --json` emit **JSON Lines**, one complete record per
+SSE frame, without name lookups or enrichment:
+
+```json
+{"sse_id":"1733756400:0","sse_event":"message","data":[{"creationtime":"2026-12-09T15:00:00Z","id":"22222222-2222-4222-8222-222222222222","type":"update","data":[{"id":"11111111-1111-4111-8111-111111111111","type":"light","on":{"on":false}}]}]}
+```
+
+Every record has exactly these wrapper fields:
+
+| Field | Meaning |
+| --- | --- |
+| `sse_id` | SSE resume cursor, retained across frames until changed; `""` when absent or reset. This is not a resource ID. |
+| `sse_event` | SSE event type, defaulting to `"message"` when not specified. |
+| `data` | Complete Hue event array from the frame. Each envelope can contain several partial resource changes in its own `data` array. Unknown event types, fields and numeric precision are preserved. |
+
+Comments/keepalives do not produce records. Startup and reconnect diagnostics
+go only to stderr, including in human mode. Network interruptions, HTTP 429 and
+server errors reconnect with exponential backoff from 1 to 30 seconds, using
+`Last-Event-ID` from the last fully processed frame. This is not a durable or
+exactly-once event log: a bridge may miss or replay events across disconnections.
+Read current state separately when reconciliation is needed.
+
+Streams use the selected bridge's saved key and certificate pin and refuse
+redirects. Connection, TLS-handshake and response-header waits are bounded,
+but the stream body has no lifetime timeout. Authorization, certificate,
+malformed JSON/IDs, oversized frames (over 1 MiB) and output failures stop
+with a visible error; already emitted complete records remain valid.
+Truncated frames are discarded without advancing the resume cursor.
+
 ## Agents and scripts
 
 `hue-cli agent` mirrors the resource commands but accepts only exact resource
@@ -178,6 +233,7 @@ hue-cli agent --bridge BRIDGE_ID lights set LIGHT_UUID --on true
 hue-cli agent rooms set ROOM_UUID --brightness 30
 hue-cli agent scenes activate SCENE_UUID
 hue-cli agent motion-zones disable MOTION_AREA_CONFIGURATION_UUID
+hue-cli agent events
 ```
 
 Discovery and pairing stay root commands, because pairing needs a person to
@@ -190,11 +246,14 @@ This acknowledges bridge acceptance, **not** physical state convergence; read
 state afterward when necessary. Bridge listing and pairing output omit
 credentials and pins. Root commands with `--json` produce the same shapes.
 
-Successful data goes only to stdout. Pairing guidance and actionable errors go
-to stderr. Failures exit 1 with no success output, including Hue errors inside
-HTTP 200 responses. Help, shell scripts and `skill` output remain text.
-Requests have a 10-second timeout, are not automatically retried, and never
-follow redirects. After an interrupted/failed write, read state before retrying:
+Successful data goes only to stdout. Pairing guidance, event connection status
+and actionable errors go to stderr. Failures exit 1, including Hue errors inside
+HTTP 200 responses. Finite commands do not print success output on failure;
+an event stream may have emitted complete records before a later failure.
+Help, shell scripts and `skill` output remain text.
+Ordinary requests have a 10-second timeout and are not automatically retried;
+event streams use the reconnect behavior described above. No requests follow
+redirects. After an interrupted/failed write, read state before retrying:
 the bridge may have applied it even if no acknowledgment reached the CLI.
 
 ## Agent skill

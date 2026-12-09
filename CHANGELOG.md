@@ -10,3 +10,5 @@
 - Shell completion and safe agent skill installation, updates and removal.
 - Multi-platform release archives, Homebrew and Scoop distribution, and Linux packages.
 - Release version, commit and build date through `hue-cli --version`.
+- Passive Hue SSE event listening with named human output and lossless JSONL
+  records through `hue-cli events` and `hue-cli agent events`.

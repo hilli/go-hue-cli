@@ -59,6 +59,7 @@ func NewRootCommand(out, errOut io.Writer) *cobra.Command {
 
 	root.AddCommand(a.discoverCommand(), a.pairCommand(), a.bridgesCommand(false))
 	root.AddCommand(a.resourceCommands(false)...)
+	root.AddCommand(a.eventsCommand(false))
 	root.AddCommand(a.agentCommand(), newSkillCommand())
 	return root
 }
@@ -74,6 +75,7 @@ func (a *app) agentCommand() *cobra.Command {
 	}
 	agent.AddCommand(a.bridgesCommand(true))
 	agent.AddCommand(a.resourceCommands(true)...)
+	agent.AddCommand(a.eventsCommand(true))
 	return agent
 }
 

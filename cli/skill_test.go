@@ -65,9 +65,6 @@ func TestSkillLifecycle(t *testing.T) {
 }
 
 func TestSkillUpgradesOnlyKnownPreviousVersions(t *testing.T) {
-	previous := previousSkillBootstraps
-	t.Cleanup(func() { previousSkillBootstraps = previous })
-	previousSkillBootstraps = []string{"---\nname: hue-cli\n---\nold\n"}
 	for _, action := range []string{"install", "update"} {
 		t.Run(action, func(t *testing.T) {
 			dir := skillDir(t)
@@ -94,6 +91,11 @@ func TestSkillRefusesForeignModifiedAndSymlinkedFiles(t *testing.T) {
 		"modified": func(t *testing.T, dir string) string {
 			target := filepath.Join(dir, "hue-cli", "SKILL.md")
 			mustWrite(t, target, skillBootstrap+"user edit\n")
+			return target
+		},
+		"modified-previous": func(t *testing.T, dir string) string {
+			target := filepath.Join(dir, "hue-cli", "SKILL.md")
+			mustWrite(t, target, skillBootstrapV1+"user edit\n")
 			return target
 		},
 		"same-size-foreign": func(t *testing.T, dir string) string {
@@ -246,10 +248,12 @@ func TestSkillDetectsExistingAgentsOnly(t *testing.T) {
 
 func TestSkillShowTeachesAgentCommands(t *testing.T) {
 	out, err := skill(t, "show")
-	if err != nil || out != skillGuide || !strings.Contains(out, "hue-cli agent lights set ID") {
+	if err != nil || out != skillGuide || !strings.Contains(out, "hue-cli agent lights set ID") ||
+		!strings.Contains(out, "hue-cli agent events") || !strings.Contains(out, `"sse_id"`) {
 		t.Fatalf("show: %v", err)
 	}
-	if !strings.Contains(skillBootstrap, "name: hue-cli\n") || !strings.Contains(skillBootstrap, "hue-cli skill show") {
+	if !strings.Contains(skillBootstrap, "name: hue-cli\n") || !strings.Contains(skillBootstrap, "hue-cli skill show") ||
+		!strings.Contains(skillBootstrap, "hue-cli agent events") {
 		t.Fatal("bootstrap does not point at the bundled guide")
 	}
 }

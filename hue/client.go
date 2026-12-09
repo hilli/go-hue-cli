@@ -20,6 +20,11 @@ import (
 
 var fingerprintPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+var (
+	errCertificatePin = errors.New("bridge certificate pin verification failed")
+	errRedirect       = errors.New("bridge redirects are not allowed")
+)
+
 // Client talks to one paired bridge over certificate-pinned HTTPS.
 type Client struct {
 	base string
@@ -46,6 +51,9 @@ func newClient(b Bridge, observed *string) *Client {
 		address = "[" + address + "]"
 	}
 	transport := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			// Hue uses a private certificate. Pairing trusts first use after a
@@ -53,19 +61,19 @@ func newClient(b Bridge, observed *string) *Client {
 			InsecureSkipVerify: true,
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				if len(cs.PeerCertificates) == 0 {
-					return errors.New("missing bridge certificate")
+					return errCertificatePin
 				}
 				sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
 				pin := hex.EncodeToString(sum[:])
 				if b.Fingerprint != "" && pin != b.Fingerprint {
-					return errors.New("bridge certificate changed")
+					return errCertificatePin
 				}
 				if b.Fingerprint == "" && observed == nil {
-					return errors.New("bridge certificate is not pinned")
+					return errCertificatePin
 				}
 				if observed != nil {
 					if *observed != "" && *observed != pin {
-						return errors.New("bridge certificate changed during pairing")
+						return errCertificatePin
 					}
 					*observed = pin
 				}
@@ -78,7 +86,7 @@ func newClient(b Bridge, observed *string) *Client {
 		http: &http.Client{
 			Timeout: 10 * time.Second, Transport: transport,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return errors.New("bridge redirects are not allowed")
+				return errRedirect
 			},
 		},
 	}
@@ -175,7 +183,10 @@ func (r Resource) Name() string {
 }
 
 func (c *Client) resources(ctx context.Context, method, kind, id string, body any) ([]Resource, error) {
-	path := "/clip/v2/resource/" + kind
+	path := "/clip/v2/resource"
+	if kind != "" {
+		path += "/" + kind
+	}
 	if id != "" {
 		path += "/" + id
 	}
@@ -195,7 +206,7 @@ func (c *Client) resources(ctx context.Context, method, kind, id string, body an
 	}
 	if method == http.MethodGet {
 		for _, item := range response.Data {
-			if !ValidID(item.Text("id")) || item.Text("type") != kind {
+			if !ValidID(item.Text("id")) || item.Text("type") == "" || (kind != "" && item.Text("type") != kind) {
 				return nil, errors.New("bridge returned an invalid resource ID or type")
 			}
 		}
