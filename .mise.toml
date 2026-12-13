@@ -1,0 +1,4 @@
+[tools]
+go = "1.27.5"
+# Keep in step with the version in .github/workflows/lint.yaml.
+golangci-lint = "2.16.0"

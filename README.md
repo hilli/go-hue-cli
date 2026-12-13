@@ -389,8 +389,12 @@ The module follows the usual Cobra layout: `cmd/hue-cli` holds `main`, `hue`
 holds the bridge client, discovery, pairing, settings and name resolution, and
 `cli` holds the Cobra commands, including `agent` and `skill`.
 
+`.mise.toml` pins Go and golangci-lint; run `mise install` to get them. Keep its
+golangci-lint version in step with `.github/workflows/lint.yaml`.
+
 ```sh
 make lint   # gofmt check and go vet
+golangci-lint run ./...
 make build
 make test   # offline fake HTTPS bridge tests, including the race detector
 ```
