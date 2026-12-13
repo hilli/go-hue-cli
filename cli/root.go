@@ -32,7 +32,7 @@ func NewRootCommand(out, errOut io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "hue-cli",
 		Version: fmt.Sprintf("%s (commit %s, built %s)", Version, Commit, BuildDate),
-		Short:   "Control Philips Hue lights, groups, scenes and motion-aware zones",
+		Short:   "Control Philips Hue lights, groups, scenes, motion-aware zones and entertainment areas",
 		Long: "Control Hue API v2 resources by name or ID with human-readable output (--json for JSON).\n" +
 			"Agents and scripts should use 'hue-cli agent', which takes exact IDs and always prints JSON.\n" +
 			"Settings and credentials live in ~/.config/hue-cli (0700 directory, 0600 config.json).",

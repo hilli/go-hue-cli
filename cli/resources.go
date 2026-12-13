@@ -18,6 +18,7 @@ type resourceSpec struct{ name, kind string }
 var resourceSpecs = []resourceSpec{
 	{"lights", hue.KindLight}, {"rooms", hue.KindRoom}, {"zones", hue.KindZone},
 	{"groups", hue.KindGroupedLight}, {"scenes", hue.KindScene}, {"motion-zones", hue.KindMotionArea},
+	{"entertainment-areas", hue.KindEntertainment},
 }
 
 // resourceCommands builds the resource trees. Human commands accept names or
@@ -32,6 +33,8 @@ func (a *app) resourceCommands(agent bool) []*cobra.Command {
 		switch spec.kind {
 		case hue.KindMotionArea:
 			parent.Long = "List, inspect, enable or disable existing Hue motion_area_configuration resources.\nRequires bridge/firmware support and zones already created in the Hue app.\nThis does not toggle individual motion sensors or create local automation."
+		case hue.KindEntertainment:
+			parent.Long = "List, inspect or stop existing Hue entertainment_configuration resources (entertainment areas).\nStopping ends an active stream, such as a TV sync box or PC app, whichever application started it.\nThis does not create, edit or start entertainment areas."
 		case hue.KindGroupedLight:
 			parent.Long = "Hue grouped_light services control every light in a room, zone or the whole home.\nAddress them by their room or zone name (room/NAME or zone/NAME when both share a name), Home, or ID."
 			if agent {
@@ -52,6 +55,8 @@ func (a *app) resourceCommands(agent bool) []*cobra.Command {
 			actions = append(actions, "activate")
 		case hue.KindMotionArea:
 			actions = append(actions, "enable", "disable")
+		case hue.KindEntertainment:
+			actions = append(actions, "stop")
 		default:
 			actions = append(actions, "set")
 		}
@@ -104,7 +109,7 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 		return cmd
 	}
 	// Lights, rooms, zones and groups take several targets for get and set.
-	multi := (action == "get" || action == "set") && spec.kind != hue.KindScene && spec.kind != hue.KindMotionArea
+	multi := (action == "get" || action == "set") && spec.kind != hue.KindScene && spec.kind != hue.KindMotionArea && spec.kind != hue.KindEntertainment
 	cmd.Use += " " + arg
 	cmd.Args = cobra.ExactArgs(1)
 	if multi {
@@ -157,9 +162,12 @@ func (a *app) actionCommand(spec resourceSpec, action, arg string, agent bool) *
 			return run.set(ctx, targets, state)
 		}
 		target := targets[0]
-		if action == "activate" {
+		switch action {
+		case "activate":
 			err = c.ActivateScene(ctx, target.ID)
-		} else {
+		case "stop":
+			err = c.StopEntertainment(ctx, target.ID)
+		default:
 			err = c.SetMotionArea(ctx, target.ID, action == "enable")
 		}
 		if err != nil {

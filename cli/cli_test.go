@@ -223,6 +223,7 @@ func TestWritesUseExactHuePayloads(t *testing.T) {
 		{"scene", []string{"scenes", "activate", testID}, "scene", `{"recall":{"action":"active"}}`},
 		{"motion-enable", []string{"motion-zones", "enable", testID}, "motion_area_configuration", `{"enabled":true}`},
 		{"motion-disable", []string{"motion-zones", "disable", testID}, "motion_area_configuration", `{"enabled":false}`},
+		{"entertainment-stop", []string{"entertainment-areas", "stop", testID}, "entertainment_configuration", `{"action":"stop"}`},
 	}
 	for _, tt := range tests {
 		for _, tree := range []string{"human", "agent"} {
@@ -367,6 +368,10 @@ func TestInvalidInputNeverCallsBridge(t *testing.T) {
 		{"scenes", "set", testID, "--on"},
 		{"motion-zones", "set", testID, "--on"},
 		{"motion-zones", "enable", testID, "--on"},
+		{"entertainment-areas", "stop", testID, secondID},
+		{"entertainment-areas", "set", testID, "--off"},
+		{"entertainment-areas", "start", testID},
+		{"agent", "entertainment-areas", "stop", "TV area"},
 		{"--bridge", "../bridge", "lights", "list"},
 		{"pair", "--address", "https://user:secret@example.com"},
 		{"pair", "--address", "127.0.0.1:0"},

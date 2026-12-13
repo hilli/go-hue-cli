@@ -31,6 +31,8 @@ func TestHumanResourceOutput(t *testing.T) {
 		{[]string{"scenes", "get", "Køkken/Relax"}, []string{"Relax", "Køkken (zone)", "active"}},
 		{[]string{"motion-zones", "list"}, []string{"Hallway", "Stue (room)", "disabled", "healthy"}},
 		{[]string{"motion-zones", "get", "Hallway"}, []string{"Hallway", "Stue (room)", "disabled", "healthy", "PARTICIPANTS"}},
+		{[]string{"entertainment-areas", "list"}, []string{"ENTERTAINMENT AREA", "TYPE", "STATUS", "TV area", "screen", "active", "Desk", "3D space", "inactive"}},
+		{[]string{"entertainment-areas", "get", "tv AREA"}, []string{"TV area", "screen", "active", "LIGHTS", "2", "CHANNELS"}},
 		{[]string{"groups", "list"}, []string{"GROUP", "TYPE", "Stue", "room", "off", "Køkken", "zone", "49.8%"}},
 		{[]string{"groups", "get", "Office"}, []string{"GROUP", "Office", "TYPE", "room", "on", "85%"}},
 	}
@@ -68,6 +70,7 @@ func TestHumanWriteConfirmations(t *testing.T) {
 		{[]string{"scenes", "activate", secondID}, "Accepted: Relax in Køkken - activate scene.\n"},
 		{[]string{"motion-zones", "enable", "Hallway"}, "Accepted: Hallway in Stue - enable.\n"},
 		{[]string{"motion-zones", "disable", "Hallway"}, "Accepted: Hallway in Stue - disable.\n"},
+		{[]string{"entertainment-areas", "stop", "TV area"}, "Accepted: TV area - stop streaming.\n"},
 		{[]string{"groups", "set", "Stue", "--off"}, "Accepted: Stue (room) - off.\n"},
 		{[]string{"groups", "set", thirdID, "--brightness", "20"}, "Accepted: Køkken (zone) - brightness 20%.\n"},
 	}

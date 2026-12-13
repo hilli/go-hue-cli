@@ -169,6 +169,13 @@ func sceneStatus(r hue.Resource) string {
 	}
 }
 
+func entertainmentType(r hue.Resource) string {
+	if value := field(r, "configuration_type"); value != "3dspace" {
+		return strings.ReplaceAll(value, "_", " ")
+	}
+	return "3D space"
+}
+
 func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) error {
 	if len(items) == 0 {
 		_, err := fmt.Fprintln(out, "No resources found.")
@@ -188,6 +195,8 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 		headers = []string{"SCENE", "ROOM / ZONE", "STATUS"}
 	case hue.KindMotionArea:
 		headers = []string{"MOTION ZONE", "ROOM / ZONE", "STATE", "HEALTH"}
+	case hue.KindEntertainment:
+		headers = []string{"ENTERTAINMENT AREA", "TYPE", "STATUS"}
 	case hue.KindLight:
 		headers = []string{"LIGHT", "ROOM", "STATE", "BRIGHTNESS"}
 	case hue.KindRoom, hue.KindZone:
@@ -206,6 +215,8 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 			row = append(row, place(n), sceneStatus(r))
 		case hue.KindMotionArea:
 			row = append(row, place(n), switchState(r["enabled"], "enabled", "disabled"), strings.ReplaceAll(field(r, "health"), "_", " "))
+		case hue.KindEntertainment:
+			row = append(row, entertainmentType(r), strings.ReplaceAll(field(r, "status"), "_", " "))
 		case hue.KindLight:
 			row = append(row, place(n), lightState(r), brightness(r))
 		case hue.KindGroupedLight:
@@ -227,6 +238,9 @@ func humanResources(out io.Writer, kind string, items []hue.Named, detail bool) 
 				[]string{"LAST RECALLED", field(r, "status", "last_recall")})
 		case hue.KindMotionArea:
 			rows = append(rows, []string{"PARTICIPANTS", arrayCount(r["participants"])})
+		case hue.KindEntertainment:
+			rows = append(rows, []string{"LIGHTS", arrayCount(r["light_services"])},
+				[]string{"CHANNELS", arrayCount(r["channels"])})
 		case hue.KindRoom, hue.KindZone:
 			rows = append(rows, []string{"MEMBERS", arrayCount(r["children"])})
 		}
@@ -253,6 +267,8 @@ func humanConfirmation(out io.Writer, n hue.Named, action string, state hue.Stat
 		changes = append(changes, "activate scene")
 	case "enable", "disable":
 		changes = append(changes, action)
+	case "stop":
+		changes = append(changes, "stop streaming")
 	default:
 		if state.On != nil {
 			value := "off"

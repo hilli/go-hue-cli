@@ -108,6 +108,10 @@ hue-cli motion-zones list
 hue-cli motion-zones get Hallway
 hue-cli motion-zones disable Hallway
 hue-cli motion-zones enable Hallway
+
+hue-cli entertainment-areas list
+hue-cli entertainment-areas get "TV area"
+hue-cli entertainment-areas stop "TV area"
 ```
 
 Names match exactly first, then case-insensitively. Ambiguous names fail without
@@ -123,7 +127,8 @@ bridge-wide group. A group whose owner cannot be found is shown as, for example,
 
 Default output is for people: lists are sorted by name, lights and containers
 show on/off and brightness, scenes show their room/zone and status, and
-motion-aware zones show enabled/disabled and health. Details summarize the
+motion-aware zones show enabled/disabled and health, and entertainment areas
+show their type and whether they are streaming. Details summarize the
 resource rather than dumping JSON. UUIDs are omitted unless needed to distinguish
 otherwise identical names or address an unnamed resource. For example:
 
@@ -184,6 +189,19 @@ created in the Hue app. An empty list means no configurations were returned;
 an unsupported endpoint returns an error. This CLI does not create motion-aware
 zones, switch individual sensors, or emulate automations locally. See the
 [motion area configuration API](https://www.openhue.io/api/openhue-api-1/motion-area-configuration).
+
+### Entertainment areas
+
+Entertainment areas use the bridge's **`entertainment_configuration`** resource.
+Listing and reading return its `metadata.name`, `configuration_type`, `status`
+(`active` while an application streams to it), `active_streamer`,
+`light_services` and `channels` as the bridge reports them. `stop` sends only
+`{"action":"stop"}` to `/clip/v2/resource/entertainment_configuration/ID`, which
+ends the active stream, such as a TV sync box or PC app, regardless of which
+application started it. The streaming application may start it again.
+
+This CLI does not create, edit or start entertainment areas or stream to them.
+See the [entertainment configuration API](https://developers.meethue.com/develop/hue-api-v2/api-reference/#resource_entertainment_configuration).
 
 ## Listen for events
 
@@ -255,6 +273,7 @@ hue-cli agent lights set LIGHT_UUID OTHER_LIGHT_UUID --off
 hue-cli agent rooms set ROOM_UUID --brightness 30
 hue-cli agent scenes activate SCENE_UUID
 hue-cli agent motion-zones disable MOTION_AREA_CONFIGURATION_UUID
+hue-cli agent entertainment-areas stop ENTERTAINMENT_CONFIGURATION_UUID
 hue-cli agent events
 ```
 
@@ -370,8 +389,12 @@ The module follows the usual Cobra layout: `cmd/hue-cli` holds `main`, `hue`
 holds the bridge client, discovery, pairing, settings and name resolution, and
 `cli` holds the Cobra commands, including `agent` and `skill`.
 
+`.mise.toml` pins Go and golangci-lint; run `mise install` to get them. Keep its
+golangci-lint version in step with `.github/workflows/lint.yaml`.
+
 ```sh
 make lint   # gofmt check and go vet
+golangci-lint run ./...
 make build
 make test   # offline fake HTTPS bridge tests, including the race detector
 ```

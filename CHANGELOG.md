@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `entertainment-areas list`, `get` and `stop` to inspect entertainment areas
+  and stop an active stream.
+
 ## [0.0.1] - 2026-12-09
 
 ### Added

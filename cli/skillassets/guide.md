@@ -56,6 +56,9 @@ hue-cli agent motion-zones list
 hue-cli agent motion-zones get ID
 hue-cli agent motion-zones enable ID
 hue-cli agent motion-zones disable ID
+hue-cli agent entertainment-areas list
+hue-cli agent entertainment-areas get ID
+hue-cli agent entertainment-areas stop ID
 hue-cli agent events
 ```
 
@@ -118,6 +121,17 @@ their `enabled` field; `list` and `get` show `name`, `enabled`, `group`,
 `participants` and `health`. hue-cli cannot create zones, change sensitivity,
 toggle individual motion sensors or edit automations. If the list is empty,
 the bridge has no motion-aware zones or does not support them.
+
+## Entertainment areas
+
+`entertainment-areas` are the bridge's existing `entertainment_configuration`
+resources, created in the Hue app. `list` and `get` show `metadata.name`,
+`configuration_type`, `status` (`active` while something streams to it),
+`active_streamer`, `light_services` and `channels`. `stop ID` sends
+`{"action":"stop"}`, ending the active stream (for example a TV sync box or PC
+app) whichever application started it; that application may restart it. Only
+stop when the user asks. hue-cli cannot create, edit or start entertainment
+areas, or stream to them.
 
 ## Passive event listening
 
