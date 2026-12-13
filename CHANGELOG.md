@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-13
+
 ### Added
 
 - `entertainment-areas list`, `get` and `stop` to inspect entertainment areas
