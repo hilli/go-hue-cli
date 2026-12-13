@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -65,24 +66,26 @@ func TestSkillLifecycle(t *testing.T) {
 }
 
 func TestSkillUpgradesOnlyKnownPreviousVersions(t *testing.T) {
-	for _, action := range []string{"install", "update"} {
-		t.Run(action, func(t *testing.T) {
-			dir := skillDir(t)
-			target := filepath.Join(dir, "hue-cli", "SKILL.md")
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(target, []byte(previousSkillBootstraps[0]), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := skill(t, action, "--skills-dir", dir); err != nil {
-				t.Fatal(err)
-			}
-			assertFile(t, target, skillBootstrap, 0o600)
-			if entries, _ := os.ReadDir(filepath.Dir(target)); len(entries) != 1 {
-				t.Fatalf("staging file left behind: %v", entries)
-			}
-		})
+	for i, previous := range previousSkillBootstraps {
+		for _, action := range []string{"install", "update"} {
+			t.Run("v"+strconv.Itoa(i+1)+"-"+action, func(t *testing.T) {
+				dir := skillDir(t)
+				target := filepath.Join(dir, "hue-cli", "SKILL.md")
+				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(target, []byte(previous), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := skill(t, action, "--skills-dir", dir); err != nil {
+					t.Fatal(err)
+				}
+				assertFile(t, target, skillBootstrap, 0o600)
+				if entries, _ := os.ReadDir(filepath.Dir(target)); len(entries) != 1 {
+					t.Fatalf("staging file left behind: %v", entries)
+				}
+			})
+		}
 	}
 }
 

@@ -34,7 +34,7 @@ func (n Named) names() []string {
 
 var nouns = map[string]string{
 	KindLight: "light", KindRoom: "room", KindZone: "zone", KindGroupedLight: "grouped light",
-	KindScene: "scene", KindMotionArea: "motion-aware zone",
+	KindScene: "scene", KindMotionArea: "motion-aware zone", KindEntertainment: "entertainment area",
 }
 
 // Named lists resources of kind with their names and unambiguous labels.

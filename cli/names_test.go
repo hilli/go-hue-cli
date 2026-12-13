@@ -57,6 +57,10 @@ func namedBridgeWith(t *testing.T, puts *atomic.Int32, paths *[]string, onPut fu
 			testID, roomID, secondID, officeID, thirdID, zoneID),
 		"motion_area_configuration": fmt.Sprintf(`[{"id":%q,"type":"motion_area_configuration","name":"Hallway","enabled":false,"group":{"rid":%q,"rtype":"room"},"participants":[{"resource":{"rid":%q,"rtype":"device"}}],"health":"healthy"}]`,
 			testID, roomID, deviceID),
+		"entertainment_configuration": fmt.Sprintf(`[
+			{"id":%q,"type":"entertainment_configuration","metadata":{"name":"TV area"},"configuration_type":"screen","status":"active","active_streamer":{"rid":%q,"rtype":"auth_v1"},"light_services":[{"rid":%q,"rtype":"light"},{"rid":%q,"rtype":"light"}],"channels":[{"channel_id":0},{"channel_id":1}]},
+			{"id":%q,"type":"entertainment_configuration","metadata":{"name":"Desk"},"configuration_type":"3dspace","status":"inactive","light_services":[],"channels":[]}]`,
+			testID, fourthID, testID, secondID, secondID),
 	}
 	data := make(map[string][]hue.Resource)
 	for kind, raw := range fixtures {

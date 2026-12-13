@@ -153,7 +153,7 @@ func (cache eventCache) label(item hue.Resource) string {
 	kind := item.Text("type")
 	labels := map[string]string{
 		hue.KindLight: "Light", hue.KindGroupedLight: "Lights", hue.KindRoom: "Room", hue.KindZone: "Zone",
-		hue.KindScene: "Scene", hue.KindMotionArea: "Motion zone", "smart_scene": "Smart scene",
+		hue.KindScene: "Scene", hue.KindMotionArea: "Motion zone", hue.KindEntertainment: "Entertainment area", "smart_scene": "Smart scene",
 		"motion": "Motion sensor", "convenience_area_motion": "Area motion", "grouped_motion": "Grouped motion",
 		"temperature": "Temperature sensor", "button": "Button", "device": "Device",
 		"zigbee_connectivity": "Connection", "device_power": "Battery", "bridge_home": "Home",

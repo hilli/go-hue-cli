@@ -21,7 +21,10 @@ var skillBootstrap string
 //go:embed skillassets/SKILL.v1.md
 var skillBootstrapV1 string
 
-var previousSkillBootstraps = []string{skillBootstrapV1}
+//go:embed skillassets/SKILL.v2.md
+var skillBootstrapV2 string
+
+var previousSkillBootstraps = []string{skillBootstrapV1, skillBootstrapV2}
 
 //go:embed skillassets/guide.md
 var skillGuide string

@@ -13,12 +13,13 @@ import (
 
 // Hue API v2 resource types supported by this CLI.
 const (
-	KindLight        = "light"
-	KindRoom         = "room"
-	KindZone         = "zone"
-	KindGroupedLight = "grouped_light"
-	KindScene        = "scene"
-	KindMotionArea   = "motion_area_configuration"
+	KindLight         = "light"
+	KindRoom          = "room"
+	KindZone          = "zone"
+	KindGroupedLight  = "grouped_light"
+	KindScene         = "scene"
+	KindMotionArea    = "motion_area_configuration"
+	KindEntertainment = "entertainment_configuration"
 )
 
 // KindBridgeHome owns the grouped light that controls every light.
@@ -161,6 +162,12 @@ func (c *Client) ActivateScene(ctx context.Context, id string) error {
 // SetMotionArea enables or disables an existing motion_area_configuration.
 func (c *Client) SetMotionArea(ctx context.Context, id string, enabled bool) error {
 	return c.update(ctx, KindMotionArea, id, map[string]bool{"enabled": enabled})
+}
+
+// StopEntertainment stops streaming to an active entertainment_configuration,
+// whichever application started it.
+func (c *Client) StopEntertainment(ctx context.Context, id string) error {
+	return c.update(ctx, KindEntertainment, id, map[string]string{"action": "stop"})
 }
 
 func (c *Client) update(ctx context.Context, kind, id string, body any) error {

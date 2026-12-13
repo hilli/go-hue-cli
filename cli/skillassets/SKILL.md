@@ -1,6 +1,6 @@
 ---
 name: hue-cli
-description: Use when asked to inspect or control Philips Hue lights, rooms, zones, grouped lights, scenes or motion-aware zones with the hue-cli CLI, or listen for Hue events. Supports reading state, switching on or off, setting brightness, activating scenes, enabling/disabling motion-aware zones, and passive event streaming.
+description: Use when asked to inspect or control Philips Hue lights, rooms, zones, grouped lights, scenes, motion-aware zones or entertainment areas with the hue-cli CLI, or listen for Hue events. Supports reading state, switching on or off, setting brightness, activating scenes, enabling/disabling motion-aware zones, stopping active entertainment areas, and passive event streaming.
 ---
 
 # Philips Hue control and events
